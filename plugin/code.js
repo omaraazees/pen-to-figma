@@ -1,4 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
+var PEN_BUILD = '4d107508'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -242,6 +243,8 @@ var PenBuilder = (function () {
       align = align || strokeFill.align || strokeFill.position
       strokeFill = strokeFill.fill !== undefined ? strokeFill.fill : strokeFill.color
     }
+    // Di pen, stroke yang punya warna tapi tanpa strokeWidth tidak digambar.
+    if (width === undefined || width === null) { node.strokes = []; return }
     var paints = makePaints(strokeFill, ctx)
     if (!paints.length) { node.strokes = []; return }
     node.strokes = paints
@@ -255,7 +258,7 @@ var PenBuilder = (function () {
         node.strokeWeight = Math.max(width.top || 0, width.right || 0, width.bottom || 0, width.left || 0)
       }
     } else {
-      node.strokeWeight = width === undefined ? 1 : Number(width) || 0
+      node.strokeWeight = Number(width) || 0
     }
     var a = String(align || 'center').toLowerCase()
     node.strokeAlign = a === 'inner' || a === 'inside' ? 'INSIDE' : a === 'outer' || a === 'outside' ? 'OUTSIDE' : 'CENTER'
@@ -387,7 +390,6 @@ var PenBuilder = (function () {
     applyEffects(node, pn, ctx)
     applyCorner(node, pn)
     if (pn.opacity !== undefined && 'opacity' in node) node.opacity = Math.max(0, Math.min(1, Number(pn.opacity)))
-    if (pn.flipX || pn.flipY) ctx.count('flip diabaikan')
 
     if (t === 'frame') {
       node.clipsContent = pn.clip === true
@@ -401,6 +403,12 @@ var PenBuilder = (function () {
         node.paddingBottom = Number(pd[2]) || 0
         node.paddingLeft = Number(pd[3]) || 0
         node.primaryAxisAlignItems = alignMain(pn.justifyContent)
+        // Di pen gap adalah jarak minimum, juga saat space_between. Di Figma SPACE_BETWEEN membuang itemSpacing,
+        // jadi kalau frame mengikuti isi pada sumbu utama (tidak ada ruang sisa) jaraknya jadi nol. Pakai MIN di situ.
+        if (node.primaryAxisAlignItems === 'SPACE_BETWEEN') {
+          var mainSize = parseSize(pn.layout === 'vertical' ? pn.height : pn.width)
+          if (!mainSize || mainSize.kind === 'fit') node.primaryAxisAlignItems = 'MIN'
+        }
         node.counterAxisAlignItems = alignCross(pn.alignItems)
         node.strokesIncludedInLayout = pn.layoutIncludeStroke === true
         if (pn.wrap) node.layoutWrap = 'WRAP'
@@ -430,8 +438,35 @@ var PenBuilder = (function () {
       node.y = Number(pn.y) || 0
     }
     if (pn.rotation) node.rotation = Number(pn.rotation) || 0
+    applyFlip(node, pn, ctx)
     if (pn.layoutPosition !== 'absolute' && parentAuto && pn.alignSelf === 'stretch' && 'layoutAlign' in node) node.layoutAlign = 'STRETCH'
     return node
+  }
+
+  // Flip di pen sama dengan di Figma: skala -1 pada sumbu lokal dengan titik asal (x, y) tetap, diterapkan sebelum
+  // rotasi. Contoh nyata: ikon yang dibalik vertikal disimpan sebagai x 0, y 18, rotation 180, flipX. Tanpa flip,
+  // kotaknya jatuh 18 px di kiri induknya.
+  function applyFlip(node, pn, ctx) {
+    if (!pn.flipX && !pn.flipY) return
+    try {
+      var m = node.relativeTransform
+      var a = m[0][0], c = m[0][1], b = m[1][0], d = m[1][1]
+      if (pn.flipX) { a = -a; b = -b }
+      if (pn.flipY) { c = -c; d = -d }
+      node.relativeTransform = [[a, c, m[0][2]], [b, d, m[1][2]]]
+    } catch (e) {
+      ctx.count('flip diabaikan')
+    }
+  }
+
+  // Bagian linear matriks (a, c, b, d) untuk rotasi berlawanan jarum jam lalu flip pada sumbu lokal.
+  function linearPart(pn) {
+    var r = ((Number(pn.rotation) || 0) * Math.PI) / 180
+    var cos = Math.cos(r), sin = Math.sin(r)
+    var a = cos, c = sin, b = -sin, d = cos
+    if (pn.flipX) { a = -a; b = -b }
+    if (pn.flipY) { c = -c; d = -d }
+    return [a, c, b, d]
   }
 
   function applyFlowSizing(node, w, h) {
@@ -490,7 +525,17 @@ var PenBuilder = (function () {
     if (pn.fontSize !== undefined) node.fontSize = Math.max(1, Number(pn.fontSize) || 12)
     node.fills = makePaints(pn.fill !== undefined ? pn.fill : '#000000', ctx)
     if (pn.letterSpacing !== undefined) node.letterSpacing = { unit: 'PIXELS', value: Number(pn.letterSpacing) || 0 }
-    if (pn.lineHeight !== undefined) node.lineHeight = { unit: 'PERCENT', value: (Number(pn.lineHeight) || 1) * 100 }
+    if (pn.lineHeight !== undefined) {
+      var lh = Number(pn.lineHeight) || 1
+      var px = (Number(node.fontSize) || 12) * lh
+      // Pen dan Figma sama-sama membulatkan tinggi baris ke piksel, ,5 ke atas. Tapi Figma menghitung dengan
+      // pengali presisi tunggal: 30 x 1,15 jadi 34,4999993 lalu 34, sedangkan pen 34,5 lalu 35. Kalau dua hitungan itu
+      // membulat ke angka berbeda, tinggi baris dikirim dalam piksel supaya sama dengan pen.
+      var penPx = Math.floor(px + 0.5 + 1e-9)
+      var figPx = Math.floor((Number(node.fontSize) || 12) * Math.fround(lh) + 0.5)
+      if (penPx !== figPx) node.lineHeight = { unit: 'PIXELS', value: penPx }
+      else node.lineHeight = { unit: 'PERCENT', value: lh * 100 }
+    }
     var ta = pn.textAlign
     if (ta) node.textAlignHorizontal = ta === 'center' ? 'CENTER' : ta === 'right' ? 'RIGHT' : ta === 'justify' ? 'JUSTIFIED' : 'LEFT'
     var tv = pn.textAlignVertical
@@ -625,15 +670,32 @@ var PenBuilder = (function () {
     g.name = pn.name ? String(pn.name) : 'Group'
     var absolute = parentAuto && pn.layoutPosition === 'absolute'
     if (absolute) g.layoutPositioning = 'ABSOLUTE'
-    if (!parentAuto || absolute) {
-      // anak group diposisikan relatif terhadap group
-      var ox = Number(pn.x) || 0, oy = Number(pn.y) || 0
-      g.x = g.x + ox
-      g.y = g.y + oy
-    }
+    var free = !parentAuto || absolute
+    var turned = pn.rotation || pn.flipX || pn.flipY
     applyEffects(g, pn, ctx)
     if (pn.opacity !== undefined) g.opacity = Number(pn.opacity)
-    if (pn.rotation) g.rotation = Number(pn.rotation) || 0
+    if (free && turned) {
+      // Titik asal group Figma adalah pojok kotak anak-anaknya (bx, by), sedangkan pen memutar dan membalik di
+      // titik asal group (x, y). Jadi matriksnya dihitung langsung: posisi = asal pen + L * (bx, by).
+      try {
+        var bx = g.x, by = g.y
+        var L = linearPart(pn)
+        g.relativeTransform = [
+          [L[0], L[1], (Number(pn.x) || 0) + L[0] * bx + L[1] * by],
+          [L[2], L[3], (Number(pn.y) || 0) + L[2] * bx + L[3] * by],
+        ]
+      } catch (e) {
+        ctx.count('rotasi atau flip group diabaikan')
+      }
+    } else {
+      if (free) {
+        // anak group diposisikan relatif terhadap group
+        g.x = g.x + (Number(pn.x) || 0)
+        g.y = g.y + (Number(pn.y) || 0)
+      }
+      if (pn.rotation) g.rotation = Number(pn.rotation) || 0
+      applyFlip(g, pn, ctx)
+    }
     return g
   }
 
@@ -658,6 +720,37 @@ var PenBuilder = (function () {
     return { right: maxR, top: minY }
   }
 
+  // Penanda asal (id node pen) di plugin data. Tidak terlihat di nama layer.
+  // Dipasang di root dan di anak langsung section, supaya impor berikutnya bisa menemukan dan menggantinya.
+  function markSource(node, id) {
+    try { if (id) node.setPluginData('sourceId', String(id)) } catch (e) {}
+  }
+  function sourceOf(node) {
+    try { return node.getPluginData('sourceId') || '' } catch (e) { return '' }
+  }
+
+  // Mencari node Figma yang berasal dari node pen ini: lewat penanda asal, lalu (untuk hasil impor lama tanpa
+  // penanda) lewat nama yang unik di level atas page dan di dalam section. Mengembalikan daftar kandidat.
+  function findExisting(page, root) {
+    var marked = []
+    try { marked = page.findAllWithCriteria({ pluginData: { keys: ['sourceId'] } }) } catch (e) { marked = [] }
+    var hits = []
+    for (var i = 0; i < marked.length; i++) if (sourceOf(marked[i]) === String(root.id)) hits.push(marked[i])
+    if (!root.name) return hits
+    var name = String(root.name)
+    var hadMarked = hits.length > 0
+    for (var j = 0; j < page.children.length; j++) {
+      var c = page.children[j]
+      // Level atas page: node tanpa penanda dengan nama root yang sama dianggap hasil impor lama (kembaran).
+      if (c.name === name && !sourceOf(c)) hits.push(c)
+      // Di dalam section, nama hanya dipakai kalau belum ada yang berpenanda (nama layar sering berulang).
+      if (!hadMarked && c.type === 'SECTION') {
+        for (var k = 0; k < c.children.length; k++) if (c.children[k].name === name && !sourceOf(c.children[k])) hits.push(c.children[k])
+      }
+    }
+    return hits
+  }
+
   async function buildRoot(root, container, ctx, asSection) {
     if (asSection) {
       var sec = figma.createSection()
@@ -669,7 +762,10 @@ var PenBuilder = (function () {
       sec.fills = paints
       var kids = root.children || []
       for (var i = 0; i < kids.length; i++) {
-        try { await createNode(kids[i], sec, false, ctx) } catch (e) { ctx.warn('Node ' + (kids[i] && kids[i].id) + ' gagal: ' + e.message) }
+        try {
+          var kid = await createNode(kids[i], sec, false, ctx)
+          if (kid) markSource(kid, kids[i].id)
+        } catch (e) { ctx.warn('Node ' + (kids[i] && kids[i].id) + ' gagal: ' + e.message) }
       }
       return sec
     }
@@ -679,7 +775,7 @@ var PenBuilder = (function () {
 
   /**
    * payload: { roots, icons: {key: svg}, images: {url: Uint8Array} }
-   * opts: { mode: 'new'|'replace', replaceNodeId, pageId, asSection: 'auto'|true|false, gap, keepName, fallbackFamily, onProgress }
+   * opts: { mode: 'new'|'replace'|'update', replaceNodeId, pageId, asSection: 'auto'|true|false, gap, keepName, fallbackFamily, positions: {id: {x, y}}, duplicates: 'replace'|'skip', onProgress }
    */
   async function build(payload, opts) {
     opts = opts || {}
@@ -711,11 +807,12 @@ var PenBuilder = (function () {
 
     var gap = opts.gap !== undefined ? opts.gap : 600
     var created = []
-    var old = null
+    var removed = []
+    var fixedOld = null
     if (opts.mode === 'replace') {
       if (roots.length !== 1) throw new Error('Mode replace hanya untuk satu node.')
-      old = await figma.getNodeByIdAsync(opts.replaceNodeId)
-      if (!old || !old.parent) throw new Error('Node yang mau diganti (' + opts.replaceNodeId + ') tidak ditemukan.')
+      fixedOld = await figma.getNodeByIdAsync(opts.replaceNodeId)
+      if (!fixedOld || !fixedOld.parent) throw new Error('Node yang mau diganti (' + opts.replaceNodeId + ') tidak ditemukan.')
     }
 
     var bounds = contentBounds(page)
@@ -724,6 +821,32 @@ var PenBuilder = (function () {
 
     for (var r = 0; r < roots.length; r++) {
       var root = roots[r]
+      var old = fixedOld
+      if (opts.mode === 'update') {
+        // Ganti desain yang sudah ada kalau ketemu tepat satu; kalau belum ada, impor sebagai baru.
+        var hits = findExisting(page, root)
+        if (hits.length > 1) {
+          // Aman dihapus hanya kalau jelas kembaran: berpenanda asal yang sama, atau node level atas page dengan
+          // nama root yang sama. Layar tanpa penanda di dalam section bisa saja layar lain yang kebetulan senama.
+          var unsure = false
+          for (var hu = 0; hu < hits.length; hu++) if (!sourceOf(hits[hu]) && hits[hu].parent !== page) unsure = true
+          if (opts.duplicates === 'skip' || unsure) {
+            ctx.warn('"' + (root.name || root.id) + '" dilewati: ada ' + hits.length + ' node yang cocok di page, tidak jelas mana yang diganti.')
+            continue
+          }
+          // Kembaran dari impor lama: satu diganti di tempat, sisanya dihapus. Yang dipertahankan posisinya adalah
+          // yang punya penanda asal (hasil impor terbaru); kalau tidak ada, yang paling atas di urutan layer.
+          var keep = hits[hits.length - 1]
+          for (var hi = 0; hi < hits.length; hi++) if (sourceOf(hits[hi])) keep = hits[hi]
+          for (var hj = 0; hj < hits.length; hj++) {
+            if (hits[hj] === keep) continue
+            removed.push({ id: hits[hj].id, name: hits[hj].name, duplicateOf: root.id })
+            hits[hj].remove()
+          }
+          hits = [keep]
+        }
+        old = hits.length === 1 ? hits[0] : null
+      }
       var asSection = opts.asSection === true || (opts.asSection !== false && (old ? old.type === 'SECTION' : root.type === 'frame' && root.layout === 'none' && (root.children || []).length > 0))
       var container = old ? old.parent : page
       var made
@@ -739,22 +862,72 @@ var PenBuilder = (function () {
         made.x = old.x
         made.y = old.y
         if (opts.keepName !== false) made.name = old.name
+        var replacedId = old.id
         old.remove()
+      } else if (opts.positions && opts.positions[root.id]) {
+        // Susunan kanvas pen: posisi root dipakai apa adanya
+        made.x = Number(opts.positions[root.id].x) || 0
+        made.y = Number(opts.positions[root.id].y) || 0
       } else {
         made.x = cursorX
         made.y = top
         cursorX += made.width + gap
       }
-      created.push({ id: made.id, name: made.name, type: made.type, width: made.width, height: made.height })
+      markSource(made, root.id)
+      var entry = { id: made.id, name: made.name, type: made.type, width: made.width, height: made.height }
+      if (old) entry.replaced = replacedId
+      created.push(entry)
     }
 
     var missingFonts = Object.keys(ctx.fontBook.missing)
     if (missingFonts.length) ctx.warn('Font tidak terpasang, diganti ' + ctx.fontBook.fallbackFamily + ': ' + missingFonts.join(', '))
     for (var c in ctx.counts) ctx.warn(ctx.counts[c] + 'x ' + c)
-    return { created: created, nodes: ctx.made, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+    if (removed.length) ctx.warn(removed.length + ' kembaran lama dihapus: ' + removed.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
+    return { created: created, removed: removed, nodes: ctx.made, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
   }
 
-  return { build: build, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
+  /**
+   * Merapikan: memindahkan node level atas page ke posisi kanvas pen.
+   * items: [{ id, name, x, y }] dari file .pen. Dicocokkan lewat penanda asal, lalu lewat nama yang unik.
+   * Hanya x dan y yang diubah. Node yang tidak cocok tidak disentuh.
+   */
+  async function arrange(items, opts) {
+    opts = opts || {}
+    var page = figma.currentPage
+    if (opts.pageId) {
+      var p = await figma.getNodeByIdAsync(opts.pageId)
+      if (!p || p.type !== 'PAGE') throw new Error('Page ' + opts.pageId + ' tidak ditemukan.')
+      page = p
+    }
+    var byId = {}, byName = {}, nameCount = {}
+    for (var i = 0; i < items.length; i++) {
+      byId[items[i].id] = items[i]
+      nameCount[items[i].name] = (nameCount[items[i].name] || 0) + 1
+      byName[items[i].name] = items[i]
+    }
+    var figNameCount = {}
+    for (var j = 0; j < page.children.length; j++) figNameCount[page.children[j].name] = (figNameCount[page.children[j].name] || 0) + 1
+    var dx = Number(opts.offsetX) || 0, dy = Number(opts.offsetY) || 0
+    var moved = [], used = {}, skipped = []
+    for (var k = 0; k < page.children.length; k++) {
+      var n = page.children[k]
+      if (!('x' in n)) continue
+      var sid = sourceOf(n)
+      var it = sid && byId[sid] ? byId[sid] : null
+      if (!it && !sid && nameCount[n.name] === 1 && figNameCount[n.name] === 1) it = byName[n.name]
+      if (!it) continue
+      if (used[it.id]) { skipped.push({ id: n.id, name: n.name, reason: 'kembar' }); continue }
+      used[it.id] = true
+      var x = (Number(it.x) || 0) + dx, y = (Number(it.y) || 0) + dy
+      if (n.x !== x || n.y !== y) { n.x = x; n.y = y }
+      moved.push({ id: n.id, name: n.name, x: x, y: y })
+    }
+    var unmatched = []
+    for (var u = 0; u < items.length; u++) if (!used[items[u].id]) unmatched.push({ id: items[u].id, name: items[u].name })
+    return { moved: moved, skipped: skipped, notInFigma: unmatched, page: { id: page.id, name: page.name } }
+  }
+
+  return { build: build, arrange: arrange, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
 })()
 
 // Sisi sandbox plugin: menerima perintah dari UI (yang tersambung ke server MCP lewat websocket)
@@ -768,6 +941,7 @@ function info() {
     page: { id: figma.currentPage.id, name: figma.currentPage.name },
     pages: figma.root.children.map(function (p) { return { id: p.id, name: p.name } }),
     selection: sel,
+    build: typeof PEN_BUILD === 'string' ? PEN_BUILD : null,
   }
 }
 
@@ -810,6 +984,16 @@ async function handle(msg) {
         }
         if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes)
       }
+    } else if (msg.action === 'arrange') {
+      result = await PenBuilder.arrange(msg.items || [], msg.opts || {})
+      if (result.moved.length) {
+        var movedNodes = []
+        for (var j = 0; j < result.moved.length; j++) {
+          var mn = await figma.getNodeByIdAsync(result.moved[j].id)
+          if (mn) movedNodes.push(mn)
+        }
+        if (movedNodes.length) figma.viewport.scrollAndZoomIntoView(movedNodes)
+      }
     } else if (msg.action === 'focus') {
       var node = await figma.getNodeByIdAsync(msg.nodeId)
       if (!node) throw new Error('Node ' + msg.nodeId + ' tidak ditemukan.')
@@ -818,6 +1002,7 @@ async function handle(msg) {
     } else {
       throw new Error('Aksi tidak dikenal: ' + msg.action)
     }
+    if (result && typeof result === 'object' && typeof PEN_BUILD === 'string') result.build = PEN_BUILD
     post({ type: 'response', id: id, ok: true, result: result })
   } catch (e) {
     post({ type: 'response', id: id, ok: false, error: e && e.message ? e.message : String(e) })

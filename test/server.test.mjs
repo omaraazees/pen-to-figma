@@ -41,6 +41,11 @@ function fakePlugin(received) {
         received.push(msg)
         if (msg.action === 'status') {
           ws.send(JSON.stringify({ type: 'response', id: msg.id, ok: true, result: { file: 'Untitled', page: { id: '0:1', name: 'Page 1' }, selection: [] } }))
+        } else if (msg.action === 'arrange') {
+          ws.send(JSON.stringify({
+            type: 'response', id: msg.id, ok: true,
+            result: { moved: msg.items.map((i) => ({ id: '9:9', name: i.name, x: i.x, y: i.y })), skipped: [], notInFigma: [], page: { id: '0:1', name: 'Page 1' } },
+          }))
         } else if (msg.action === 'import') {
           ws.send(JSON.stringify({ type: 'progress', id: msg.id, nodes: 5 }))
           ws.send(JSON.stringify({
@@ -64,7 +69,7 @@ test('leader, follower, dan plugin palsu', async () => {
     plugin = await fakePlugin(received)
     follower = await startClient()
     const tools = await leader.listTools()
-    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_focus', 'pen_figma_status', 'pen_import', 'pen_list'])
+    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_arrange', 'pen_figma_focus', 'pen_figma_status', 'pen_import', 'pen_list'])
 
     const list = parse(await follower.callTool({ name: 'pen_list', arguments: { file: fixture } }))
     assert.equal(list.items[0].id, 'ROOT1')
@@ -72,6 +77,8 @@ test('leader, follower, dan plugin palsu', async () => {
     const st = await leader.callTool({ name: 'pen_figma_status', arguments: {} })
     assert.ok(!st.isError, st.content[0].text)
     assert.equal(parse(st).file, 'Untitled')
+    // Plugin palsu tidak melaporkan build, jadi server menandainya sebagai kode lama
+    assert.equal(parse(st).pluginStale, true)
 
     // Impor lewat follower (diteruskan leader ke plugin)
     const imp = await follower.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'] } })
@@ -85,6 +92,22 @@ test('leader, follower, dan plugin palsu', async () => {
     const img = Object.values(req.payload.images)[0]
     assert.match(img, /^data:image\/png;base64,/)
     assert.equal(req.opts.mode, 'new')
+
+    // Susunan kanvas pen: posisi root ikut dikirim saat impor, dan bisa dirapikan belakangan
+    const penPos = await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'], arrange: 'pen' } })
+    assert.ok(!penPos.isError, penPos.content[0].text)
+    const withPos = received.filter((m) => m.action === 'import').pop()
+    assert.deepEqual(withPos.opts.positions.ROOT1, { x: 5000, y: 200 })
+
+    const arr = await follower.callTool({ name: 'pen_figma_arrange', arguments: { file: fixture } })
+    assert.ok(!arr.isError, arr.content[0].text)
+    assert.deepEqual(parse(arr).moved[0], { id: '9:9', name: 'Template - Demo', x: 5000, y: 200 })
+    assert.deepEqual(received.find((m) => m.action === 'arrange').items[0], { id: 'ROOT1', name: 'Template - Demo', x: 5000, y: 200 })
+
+    // Mode update diteruskan apa adanya; pencarian padanan dikerjakan plugin
+    const upd = await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'], mode: 'update' } })
+    assert.ok(!upd.isError, upd.content[0].text)
+    assert.equal(received.filter((m) => m.action === 'import').pop().opts.mode, 'update')
 
     // Mode replace tanpa target ditolak
     const bad = await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'], mode: 'replace' } })

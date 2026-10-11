@@ -37,7 +37,8 @@ Tool yang tersedia untuk Claude:
 | Tool | Fungsi |
 |---|---|
 | `pen_list` | Daftar node di file `.pen` (id, nama, ukuran). Tidak butuh plugin. |
-| `pen_import` | Impor node ke Figma. Mode `new` (ditaruh di kanan isi page, jarak 600) atau `replace` (ganti node tertentu atau yang sedang dipilih, posisi dan nama lama dipertahankan). |
+| `pen_import` | Impor node ke Figma. Mode `new` (ditaruh di kanan isi page, jarak 600, atau di posisi kanvas pen dengan `arrange: "pen"`) atau `replace` (ganti node tertentu atau yang sedang dipilih, posisi dan nama lama dipertahankan), atau `update` (tiap node mencari padanannya sendiri di page lalu diganti di tempat; yang belum ada jadi impor baru; kalau ada kembaran dari impor lama, satu diganti dan sisanya dihapus). |
+| `pen_figma_arrange` | Rapikan: pindahkan hasil impor di page ke posisi yang sama dengan kanvas pen. Hanya posisi yang berubah. |
 | `pen_figma_status` | Cek plugin tersambung, file, page, dan pilihan aktif. |
 | `pen_figma_focus` | Zoom ke node hasil impor. |
 
@@ -58,14 +59,18 @@ Tool yang tersedia untuk Claude:
 - Ikon library pen.dev (Lucide, Feather, Phosphor, Material Symbols): SVG diambil dari unpkg dan disimpan di
   `~/.cache/pen-to-figma/icons`.
 - Gambar lokal (relatif terhadap file `.pen` atau `.lib.pen`), termasuk WebP/SVG yang dirender ulang ke PNG.
+  Gambar di atas 4096 px per sisi (batas Figma) diperkecil otomatis sampai muat.
+- Flip (`flipX`, `flipY`), termasuk gabungan dengan rotasi (ikon yang dibalik vertikal).
 
-Yang dilewati dengan catatan: `note`, `prompt`, `context`, `script`, `browser`, shader, flip. Mesh gradient jadi
+Yang dilewati dengan catatan: `note`, `prompt`, `context`, `script`, `browser`, shader. Mesh gradient jadi
 warna solid. Komponen yang tidak ditemukan jadi kotak magenta bernama "Komponen hilang: …".
 
 ## Keamanan
 
 - Plugin hanya boleh tersambung ke `localhost:3056` (lihat `manifest.json`), tidak ke internet.
-- Tool hanya membuat node baru atau mengganti satu node yang disebut secara eksplisit. Tidak ada tool edit atau
+- Tool hanya membuat node baru, mengganti satu node yang disebut secara eksplisit, atau memindahkan posisi hasil
+  impor (`pen_figma_arrange`). Mode `update` juga menghapus kembaran hasil impor yang sama (dicocokkan lewat
+  penanda asal atau nama root yang persis sama) dan melaporkannya di `removed`; matikan dengan `duplicates: "skip"`. Tidak ada tool edit atau
   hapus bebas.
 
 ## Kalau format .pen atau Figma berubah

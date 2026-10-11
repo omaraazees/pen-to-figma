@@ -234,14 +234,24 @@ window.onmessage = function (ev) {
   }
 }
 
-// data URI -> Uint8Array. Figma hanya menerima PNG, JPEG, GIF: format lain dirender ulang ke PNG lewat canvas.
+// data URI -> Uint8Array. Figma hanya menerima PNG, JPEG, GIF sampai 4096 px per sisi:
+// format lain dirender ulang ke PNG lewat canvas, dan gambar yang lebih besar diperkecil sampai muat.
+var MAX_IMAGE_SIDE = 4096
 function prepareImages(map) {
   var out = {}, failed = []
   return Promise.all(Object.keys(map).map(function (k) {
     var uri = map[k]
     var mime = (uri.match(/^data:([^;,]+)/) || [])[1] || ''
-    if (/image\/(png|jpeg|gif)/.test(mime)) { out[k] = b64ToBytes(uri.split(',')[1]); return null }
-    return rasterize(uri).then(function (b) { out[k] = b }).catch(function () { failed.push(k) })
+    var native = /image\/(png|jpeg|gif)/.test(mime)
+    return loadImage(uri).then(function (img) {
+      var w = img.naturalWidth || 512, h = img.naturalHeight || 512
+      var scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(w, h))
+      if (native && scale === 1) { out[k] = b64ToBytes(uri.split(',')[1]); return null }
+      return rasterize(img, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))).then(function (b) { out[k] = b })
+    }).catch(function () {
+      // Tidak bisa dibaca di sini: format asli tetap dikirim apa adanya, sisanya dicatat gagal.
+      if (native) out[k] = b64ToBytes(uri.split(',')[1]); else failed.push(k)
+    })
   })).then(function () { return { images: out, failed: failed } })
 }
 function b64ToBytes(b64) {
@@ -249,21 +259,26 @@ function b64ToBytes(b64) {
   for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   return bytes
 }
-function rasterize(uri) {
+function loadImage(uri) {
   return new Promise(function (resolve, reject) {
     var img = new Image()
-    img.onload = function () {
-      var c = document.createElement('canvas')
-      c.width = img.naturalWidth || 512
-      c.height = img.naturalHeight || 512
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height)
-      c.toBlob(function (blob) {
-        if (!blob) return reject(new Error('toBlob'))
-        blob.arrayBuffer().then(function (buf) { resolve(new Uint8Array(buf)) })
-      }, 'image/png')
-    }
+    img.onload = function () { resolve(img) }
     img.onerror = function () { reject(new Error('decode')) }
     img.src = uri
+  })
+}
+function rasterize(img, w, h) {
+  return new Promise(function (resolve, reject) {
+    var c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    var g = c.getContext('2d')
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(img, 0, 0, w, h)
+    c.toBlob(function (blob) {
+      if (!blob) return reject(new Error('toBlob'))
+      blob.arrayBuffer().then(function (buf) { resolve(new Uint8Array(buf)) })
+    }, 'image/png')
   })
 }
 

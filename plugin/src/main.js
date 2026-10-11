@@ -9,6 +9,7 @@ function info() {
     page: { id: figma.currentPage.id, name: figma.currentPage.name },
     pages: figma.root.children.map(function (p) { return { id: p.id, name: p.name } }),
     selection: sel,
+    build: typeof PEN_BUILD === 'string' ? PEN_BUILD : null,
   }
 }
 
@@ -51,6 +52,16 @@ async function handle(msg) {
         }
         if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes)
       }
+    } else if (msg.action === 'arrange') {
+      result = await PenBuilder.arrange(msg.items || [], msg.opts || {})
+      if (result.moved.length) {
+        var movedNodes = []
+        for (var j = 0; j < result.moved.length; j++) {
+          var mn = await figma.getNodeByIdAsync(result.moved[j].id)
+          if (mn) movedNodes.push(mn)
+        }
+        if (movedNodes.length) figma.viewport.scrollAndZoomIntoView(movedNodes)
+      }
     } else if (msg.action === 'focus') {
       var node = await figma.getNodeByIdAsync(msg.nodeId)
       if (!node) throw new Error('Node ' + msg.nodeId + ' tidak ditemukan.')
@@ -59,6 +70,7 @@ async function handle(msg) {
     } else {
       throw new Error('Aksi tidak dikenal: ' + msg.action)
     }
+    if (result && typeof result === 'object' && typeof PEN_BUILD === 'string') result.build = PEN_BUILD
     post({ type: 'response', id: id, ok: true, result: result })
   } catch (e) {
     post({ type: 'response', id: id, ok: false, error: e && e.message ? e.message : String(e) })

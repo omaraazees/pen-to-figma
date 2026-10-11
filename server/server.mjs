@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Server MCP "pen-to-figma": membaca dokumen .pen dari disk lalu menyuruh plugin Figma
 // "Pen to Figma" (terbuka di Figma desktop) membangun layernya. Gratis, tanpa kuota.
+import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
@@ -24,6 +26,23 @@ async function waitForPlugin(ms = 4000) {
   while (!bridge.pluginConnected() && Date.now() < end) await new Promise((r) => setTimeout(r, 200))
 }
 
+// Sidik kode plugin di disk (baris PEN_BUILD di plugin/code.js) dibandingkan dengan yang dilaporkan plugin.
+// Figma memuat code.js sekali saat plugin dijalankan, jadi sesudah build ulang plugin harus dijalankan lagi.
+const CODE_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'plugin', 'code.js')
+async function diskBuild() {
+  try {
+    const head = (await fs.readFile(CODE_JS, 'utf8')).slice(0, 400)
+    return head.match(/PEN_BUILD = '([0-9a-f]+)'/)?.[1] ?? null
+  } catch {
+    return null
+  }
+}
+async function staleNote(pluginBuild) {
+  const disk = await diskBuild()
+  if (!disk || pluginBuild === disk) return null
+  return `Plugin di Figma masih memuat kode lama (build ${pluginBuild ?? 'tidak dikenal'}, di disk ${disk}). Tutup lalu jalankan lagi Plugins → Development → Pen to Figma supaya perbaikan terbaru dipakai.`
+}
+
 const server = new McpServer({ name: 'pen-to-figma', version: '0.1.0' })
 
 server.registerTool(
@@ -38,7 +57,8 @@ server.registerTool(
     try {
       await waitForPlugin()
       const info = await bridge.request('status', {}, { timeoutMs: 10000 })
-      return text({ connected: true, bridgeRole: bridge.role, ...info })
+      const stale = await staleNote(info.build ?? null)
+      return text({ connected: true, bridgeRole: bridge.role, ...info, ...(stale ? { pluginStale: true, note: stale } : {}) })
     } catch (err) {
       return fail(err.message)
     }
@@ -72,20 +92,23 @@ server.registerTool(
     description: [
       'Mengimpor satu atau beberapa node dari file .pen ke file Figma yang sedang terbuka (lewat plugin Pen to Figma).',
       'Library imports (alias seperti H:), komponen dan override, variabel, tema, ikon, dan gambar diselesaikan otomatis.',
-      'Mode "new": hasil ditaruh di kanan semua isi page dengan jarak 600 px. Root frame tanpa layout yang berisi anak dijadikan Section (asSection).',
+      'Mode "new": hasil ditaruh di kanan semua isi page dengan jarak 600 px, atau di posisi kanvas pen kalau arrange="pen". Root frame tanpa layout yang berisi anak dijadikan Section (asSection).',
       'Mode "replace": mengganti satu node Figma (replaceNodeId, atau replaceSelection=true untuk node yang sedang dipilih) di posisi dan urutan yang sama; nama lama dipertahankan kecuali keepName=false.',
+      'Mode "update": tiap node dicari padanannya di page (penanda asal dari impor sebelumnya, atau nama yang unik) lalu diganti di tempat; yang belum ada diimpor sebagai baru; kalau padanannya lebih dari satu (kembaran dari impor lama), satu diganti dan sisanya dihapus, kecuali duplicates="skip". Bisa banyak node sekaligus.',
       'Nama layer tidak pernah diberi tambahan "pen.dev" atau nama tool.',
     ].join(' '),
     inputSchema: {
       file: z.string().describe('Path file .pen, boleh diawali ~/'),
       nodeIds: z.array(z.string()).min(1).describe('Id node pen yang diimpor (root atau frame mana pun)'),
-      mode: z.enum(['new', 'replace']).default('new'),
+      mode: z.enum(['new', 'replace', 'update']).default('new'),
       replaceNodeId: z.string().optional().describe('Id node Figma yang diganti (mode replace)'),
       replaceSelection: z.boolean().optional().describe('Ganti node yang sedang dipilih di Figma'),
       pageId: z.string().optional().describe('Id page Figma tujuan; default page yang sedang terbuka'),
       asSection: z.boolean().optional().describe('Paksa root jadi Section (true) atau Frame (false); default otomatis'),
       keepName: z.boolean().optional().describe('Mode replace: pakai nama node lama (default true)'),
       fallbackFamily: z.string().optional().describe('Font pengganti kalau font pen tidak terpasang (default Inter)'),
+      duplicates: z.enum(['replace', 'skip']).optional().describe('Mode update, kalau padanan di page lebih dari satu: "replace" (default) mengganti satu dan menghapus kembaran lainnya, "skip" melewati node itu'),
+      arrange: z.enum(['row', 'pen']).optional().describe('Mode new: "row" (default) berjajar di kanan isi page, "pen" memakai posisi kanvas pen'),
     },
   },
   async (args, extra) => {
@@ -103,6 +126,14 @@ server.registerTool(
         asSection: args.asSection,
         keepName: args.keepName,
         fallbackFamily: args.fallbackFamily,
+        duplicates: args.duplicates,
+      }
+      if (args.arrange === 'pen' && opts.mode !== 'replace') {
+        // Posisi kanvas hanya ada untuk node level atas; node bersarang tetap berjajar di kanan.
+        const top = (await listFrames(file)).items
+        opts.positions = Object.fromEntries(
+          top.filter((n) => typeof n.x === 'number' && typeof n.y === 'number').map((n) => [n.id, { x: n.x, y: n.y }]),
+        )
       }
       if (opts.mode === 'replace' && !opts.replaceNodeId && !opts.replaceSelection) {
         return fail('Mode replace butuh replaceNodeId atau replaceSelection=true.')
@@ -124,13 +155,44 @@ server.registerTool(
       if (ic.failed.length) warnings.push(`Ikon gagal diambil: ${ic.failed.join(', ')}`)
       if (im.failed.length) warnings.push(`Gambar tidak terbaca: ${im.failed.map((u) => path.basename(u)).join(', ')}`)
       warnings.push(...(result.warnings ?? []))
+      const stale = await staleNote(result.build ?? null)
+      if (stale) warnings.unshift(stale)
       return text({
         created: result.created,
+        removed: result.removed ?? [],
         figmaNodesCreated: result.nodes,
         penNodes: norm.stats.nodes,
         page: result.page,
         warnings,
       })
+    } catch (err) {
+      return fail(err.message)
+    }
+  },
+)
+
+server.registerTool(
+  'pen_figma_arrange',
+  {
+    title: 'Rapikan posisi di Figma mengikuti kanvas pen',
+    description:
+      'Memindahkan node level atas di page Figma ke posisi yang sama dengan kanvas file .pen (x dan y root). Node dicocokkan lewat penanda asal yang dipasang saat impor, atau lewat nama yang unik untuk hasil impor lama. Hanya posisi yang berubah; node yang tidak berasal dari file .pen ini tidak disentuh.',
+    inputSchema: {
+      file: z.string().describe('Path file .pen, boleh diawali ~/'),
+      pageId: z.string().optional().describe('Id page Figma; default page yang sedang terbuka'),
+      offsetX: z.number().optional().describe('Geser semua hasil secara horizontal (default 0)'),
+      offsetY: z.number().optional().describe('Geser semua hasil secara vertikal (default 0)'),
+    },
+  },
+  async ({ file, pageId, offsetX, offsetY }) => {
+    try {
+      const list = await listFrames(expand(file))
+      const items = list.items
+        .filter((n) => typeof n.x === 'number' && typeof n.y === 'number')
+        .map((n) => ({ id: n.id, name: n.name, x: n.x, y: n.y }))
+      if (!items.length) return fail('Tidak ada node level atas dengan posisi di file ini.')
+      await waitForPlugin()
+      return text(await bridge.request('arrange', { items, opts: { pageId, offsetX, offsetY } }, { timeoutMs: 60000 }))
     } catch (err) {
       return fail(err.message)
     }
