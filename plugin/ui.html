@@ -3,48 +3,420 @@
 <head>
 <meta charset="utf-8" />
 <style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; padding: 14px; font: 12px/1.45 Inter, system-ui, sans-serif; color: var(--figma-color-text, #222); background: var(--figma-color-bg, #fff); }
-  .row { display: flex; align-items: center; gap: 8px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: #c9c9c9; flex: none; }
-  .dot.on { background: #14ae5c; }
-  .dot.busy { background: #ffa629; }
-  h1 { font-size: 13px; font-weight: 600; margin: 0; }
-  .muted { color: var(--figma-color-text-secondary, #777); }
-  .box { margin-top: 12px; padding: 10px; border-radius: 6px; background: var(--figma-color-bg-secondary, #f5f5f5); }
-  #log { margin-top: 10px; max-height: 92px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
-  code { font-size: 11px; }
+  :root {
+    color-scheme: light dark;
+    --bg: var(--figma-color-bg, #ffffff);
+    --bg2: var(--figma-color-bg-secondary, #f5f5f5);
+    --text: var(--figma-color-text, #1e1e1e);
+    --muted: var(--figma-color-text-secondary, #757575);
+    --faint: var(--figma-color-text-tertiary, #b3b3b3);
+    --border: var(--figma-color-border, #e6e6e6);
+    --brand: var(--figma-color-bg-brand, #0d99ff);
+    --wave: 120, 120, 120;
+    --accent: #9a9a9a;
+  }
+  body[data-state="on"] { --wave: 20, 174, 92; --accent: #14ae5c; }
+  body[data-state="busy"] { --wave: 255, 140, 0; --accent: #ff8c00; }
+  body[data-state="error"] { --wave: 242, 72, 34; --accent: #f24822; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; overflow: hidden; background: var(--bg); color: var(--text);
+    font: 11px/1.45 Inter, -apple-system, system-ui, sans-serif;
+  }
+
+  /* ── Gelombang ASCII ── */
+  #wave {
+    position: fixed; inset: 0; margin: 0; z-index: 0; pointer-events: none; user-select: none;
+    font: 10px/10px "SF Mono", Menlo, ui-monospace, monospace; letter-spacing: 0;
+    color: rgba(var(--wave), 0.55); white-space: pre; overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.35) 30%, #000 75%);
+            mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.35) 30%, #000 75%);
+    transition: color .6s ease;
+  }
+
+  main { position: relative; z-index: 1; height: 100%; display: flex; flex-direction: column; padding: 14px; gap: 10px; overflow-y: auto; }
+  /* Sengaja tanpa backdrop-filter: blur di atas latar bergerak berat untuk GPU. */
+  .glass {
+    background: color-mix(in srgb, var(--bg) 93%, transparent);
+    border: 1px solid var(--border); border-radius: 10px;
+  }
+
+  header { display: flex; align-items: center; gap: 9px; }
+  .logo {
+    width: 26px; height: 26px; border-radius: 7px; flex: none; display: grid; place-items: center;
+    background: var(--text); color: var(--bg); font: 600 11px/1 "SF Mono", Menlo, monospace; letter-spacing: -.5px;
+  }
+  .title { font-weight: 600; font-size: 12.5px; }
+  .sub { color: var(--muted); font-size: 10.5px; }
+  .pill {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 99px;
+    font-weight: 500; font-size: 10.5px; border: 1px solid var(--border); white-space: nowrap;
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgba(var(--wave), .6); }
+  body[data-state="on"] .dot, body[data-state="busy"] .dot { animation: ping 1.8s ease-out infinite; }
+  body[data-state="busy"] .dot { animation-duration: .9s; }
+  @keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(var(--wave), .55); } 100% { box-shadow: 0 0 0 7px rgba(var(--wave), 0); } }
+
+  .ctx { padding: 10px 12px; display: grid; grid-template-columns: 52px 1fr; row-gap: 5px; }
+  .ctx dt { color: var(--muted); }
+  .ctx dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .ctx dd.none { color: var(--faint); font-weight: 400; }
+  .hint { grid-column: 1 / -1; color: var(--muted); font-size: 10px; margin-top: 2px; }
+
+  .card { padding: 12px; }
+  .label { font-size: 10px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
+  .big { font-size: 13px; font-weight: 600; margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar { height: 6px; border-radius: 99px; background: var(--bg2); overflow: hidden; margin: 10px 0 6px; }
+  .bar > i { display: block; height: 100%; width: 0%; border-radius: 99px; background: var(--accent); transition: width .25s ease; }
+  .bar.indet > i { width: 35%; animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+  .row { display: flex; justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+  .item {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 7px; border: 0;
+    background: var(--bg2); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  }
+  .item:hover { background: color-mix(in srgb, var(--accent) 14%, var(--bg2)); }
+  .item .k { font: 600 9px/1 "SF Mono", Menlo, monospace; padding: 3px 4px; border-radius: 4px; background: var(--bg); color: var(--muted); flex: none; }
+  .item .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .item .z { color: var(--muted); flex: none; }
+
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--muted); list-style: none; display: flex; align-items: center; gap: 6px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "▸"; font-size: 9px; transition: transform .15s; }
+  details[open] summary::before { transform: rotate(90deg); }
+  .badge { font-weight: 600; font-size: 10px; padding: 1px 6px; border-radius: 99px; background: color-mix(in srgb, #ff8c00 18%, transparent); color: #c76a00; }
+  .warn { margin: 6px 0 0; padding: 0 0 0 14px; color: var(--muted); max-height: 120px; overflow: auto; }
+  .warn li { margin-bottom: 3px; word-break: break-word; }
+
+  .empty p { margin: 0 0 8px; color: var(--muted); }
+  .prompt {
+    display: block; width: 100%; padding: 8px 10px; border-radius: 7px; border: 1px dashed var(--border); background: var(--bg2);
+    font: 10.5px/1.45 "SF Mono", Menlo, monospace; color: var(--text); text-align: left; cursor: pointer;
+  }
+  .prompt:hover { border-color: var(--accent); }
+  ol.steps { margin: 0; padding-left: 16px; color: var(--muted); }
+  ol.steps li { margin-bottom: 4px; }
+  code { font: 10px "SF Mono", Menlo, monospace; background: var(--bg2); padding: 1px 4px; border-radius: 4px; color: var(--text); }
+  .err { color: #d93a17; font-weight: 500; margin-top: 4px; word-break: break-word; }
+
+  .hist { padding: 10px 12px; }
+  .hist .h { display: flex; justify-content: space-between; color: var(--muted); padding: 3px 0; gap: 8px; }
+  .hist .h b { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  footer { margin-top: auto; display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
+  footer span { background: color-mix(in srgb, var(--bg) 90%, transparent); padding: 2px 7px; border-radius: 99px; }
+  [hidden] { display: none !important; }
 </style>
 </head>
-<body>
-  <div class="row"><span id="dot" class="dot"></span><h1 id="status">Menyambung ke Claude…</h1></div>
-  <div class="box">
-    <div class="muted">File: <span id="file">-</span></div>
-    <div class="muted">Page: <span id="page">-</span></div>
-    <div class="muted">Pilihan: <span id="sel">-</span></div>
-  </div>
-  <div id="log" class="muted">Biarkan panel ini terbuka. Minta Claude: "impor &lt;id&gt; dari file .pen ke Figma".</div>
+<body data-state="off">
+<pre id="wave" aria-hidden="true"></pre>
+<main>
+  <header>
+    <div class="logo">p→f</div>
+    <div>
+      <div class="title">Pen to Figma</div>
+      <div class="sub">.pen langsung ke kanvas</div>
+    </div>
+    <span class="pill"><span class="dot"></span><span id="pillText">Menunggu Claude</span></span>
+  </header>
+
+  <dl class="ctx glass">
+    <dt>File</dt><dd id="file" class="none">-</dd>
+    <dt>Page</dt><dd id="page" class="none">-</dd>
+    <dt>Pilihan</dt><dd id="sel" class="none">Tidak ada</dd>
+    <div class="hint" id="selHint">Pilih satu section lalu minta Claude "replace yang kupilih".</div>
+  </dl>
+
+  <!-- Belum tersambung -->
+  <section class="card glass" id="vOff">
+    <div class="label">Belum tersambung</div>
+    <ol class="steps">
+      <li>Buka sesi <b>Claude Code baru</b> di Mac.</li>
+      <li>Ketik <code>/mcp</code> dan pastikan <b>pen-to-figma</b> aktif.</li>
+      <li>Panel ini otomatis tersambung (port <span class="port">3056</span>).</li>
+    </ol>
+  </section>
+
+  <!-- Siap -->
+  <section class="card glass empty" id="vIdle" hidden>
+    <div class="label">Siap menerima impor</div>
+    <p>Minta Claude, misalnya:</p>
+    <button class="prompt" id="copyPrompt" title="Klik untuk menyalin">Impor &lt;id node&gt; dari &lt;file .pen&gt; ke Figma</button>
+  </section>
+
+  <!-- Sedang mengimpor -->
+  <section class="card glass" id="vBusy" hidden>
+    <div class="label" id="busyLabel">Mengimpor</div>
+    <div class="big" id="busyName">-</div>
+    <div class="bar" id="bar"><i id="barFill"></i></div>
+    <div class="row"><span id="busyStep">Menyiapkan…</span><span id="busyCount"></span></div>
+  </section>
+
+  <!-- Hasil terakhir -->
+  <section class="card glass" id="vDone" hidden>
+    <div class="label" id="doneLabel">Selesai</div>
+    <div class="row"><span id="doneSummary"></span><span id="doneTime"></span></div>
+    <div class="err" id="doneErr" hidden></div>
+    <div class="list" id="doneList"></div>
+    <details id="doneWarn" hidden>
+      <summary>Catatan <span class="badge" id="warnCount">0</span></summary>
+      <ul class="warn" id="warnList"></ul>
+    </details>
+  </section>
+
+  <section class="hist glass" id="vHist" hidden>
+    <div class="label">Riwayat</div>
+    <div id="histList"></div>
+  </section>
+
+  <footer><span id="foot">localhost:3056</span><span id="ver">v0.2</span></footer>
+</main>
+
 <script>
 var PORT = 3056
 var ws = null
 var lastInfo = null
-var dot = document.getElementById('dot')
-var statusEl = document.getElementById('status')
-var logEl = document.getElementById('log')
+var state = 'off'          // off | on | busy | error
+var current = null         // { id, name, total, started }
+var recent = []
+var $ = function (id) { return document.getElementById(id) }
 
-function log(t) { logEl.textContent = t + '\n' + logEl.textContent.slice(0, 2000) }
-function setStatus(text, cls) { statusEl.textContent = text; dot.className = 'dot ' + (cls || '') }
+// ── Gelombang ASCII ─────────────────────────────────────────────────────────
+// Dibuat ringan: maksimal 12 fps, berhenti saat panel tersembunyi atau 30 detik tanpa aktivitas,
+// dan diam total bila sistem meminta "kurangi gerakan".
+var wave = (function () {
+  var el = $('wave')
+  var RAMP = ' .·:-=+*≈#%@'
+  var N = RAMP.length
+  var FRAME_MS = 1000 / 12
+  var IDLE_MS = 30000
+  var cols = 0, rows = 0, t = 0, last = 0, acc = 0, pulse = 0
+  var speed = 0.25, energy = 0.5, targetSpeed = 0.25, targetEnergy = 0.5
+  var running = false, lastActivity = Date.now(), raf = 0
+  var rowWeight = [], colA = [], colB = []
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  function measure() {
+    cols = Math.ceil(window.innerWidth / 6.02) + 1
+    rows = Math.ceil(window.innerHeight / 10) + 1
+    rowWeight = []; colA = []; colB = []
+    for (var y = 0; y < rows; y++) rowWeight.push(0.35 + (y / rows) * 0.9)
+    for (var x = 0; x < cols; x++) { colA.push(x * 0.16); colB.push(x * 0.04) }
+    draw()
+  }
+
+  function draw() {
+    var out = ''
+    var cx = cols * 0.5, cy = rows * 1.15
+    var usePulse = pulse > 0.02
+    var k = energy / 3.2
+    for (var y = 0; y < rows; y++) {
+      var line = ''
+      var wy = Math.sin(y * 0.11 + t) * 1.4 + t * 2.1
+      var py = y * 0.23 - t * 1.6
+      var dy = (y - cy) * 2
+      for (var x = 0; x < cols; x++) {
+        var v = Math.sin(colA[x] + wy) + Math.sin(py + colB[x]) + 0.7 * Math.sin((x + y * 1.7) * 0.07 - t * 1.1)
+        if (usePulse) {
+          var dx = x - cx, d = Math.sqrt(dx * dx + dy * dy)
+          v += pulse * 2.2 * Math.sin(d * 0.35 - t * 9) * Math.exp(-d * 0.02)
+        }
+        var i = ((v * k + 0.5 * energy) * rowWeight[y] * N) | 0
+        line += RAMP[i < 0 ? 0 : i >= N ? N - 1 : i]
+      }
+      out += line + '\n'
+    }
+    el.textContent = out
+  }
+
+  function loop(now) {
+    raf = 0
+    if (!running) return
+    var dt = last ? now - last : 0
+    last = now
+    acc += dt
+    if (acc >= FRAME_MS) {
+      var step = Math.min(0.2, acc / 1000)
+      acc = 0
+      speed += (targetSpeed - speed) * 0.15
+      energy += (targetEnergy - energy) * 0.15
+      pulse *= 0.85
+      t += step * speed
+      draw()
+      if (state !== 'busy' && pulse < 0.02 && Date.now() - lastActivity > IDLE_MS) { stop(); return }
+    }
+    raf = requestAnimationFrame(loop)
+  }
+  function start() {
+    lastActivity = Date.now()
+    if (reduce || running || document.hidden) return
+    running = true; last = 0; acc = FRAME_MS
+    raf = requestAnimationFrame(loop)
+  }
+  function stop() {
+    running = false
+    if (raf) cancelAnimationFrame(raf)
+    raf = 0
+  }
+
+  measure()
+  var resizeTimer = 0
+  window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(measure, 150) })
+  document.addEventListener('visibilitychange', function () { document.hidden ? stop() : start() })
+  window.addEventListener('pointermove', function () { if (!running) start(); else lastActivity = Date.now() }, { passive: true })
+  start()
+
+  return {
+    set: function (s) {
+      if (s === 'busy') { targetSpeed = 1.6; targetEnergy = 1.0 }
+      else if (s === 'on') { targetSpeed = 0.55; targetEnergy = 0.75 }
+      else if (s === 'error') { targetSpeed = 0.9; targetEnergy = 0.8 }
+      else { targetSpeed = 0.25; targetEnergy = 0.5 }
+      if (reduce) { energy = targetEnergy; draw() } else start()
+    },
+    pulse: function () { pulse = 1; start() },
+  }
+})()
+
+// ── Status dan tampilan ─────────────────────────────────────────────────────
+function setState(s) {
+  state = s
+  document.body.dataset.state = s
+  $('pillText').textContent = s === 'on' ? 'Tersambung' : s === 'busy' ? 'Mengimpor' : s === 'error' ? 'Gagal' : 'Menunggu Claude'
+  wave.set(s)
+  render()
+}
+
+function render() {
+  var connected = state !== 'off'
+  $('vOff').hidden = connected
+  $('vBusy').hidden = !current
+  var hasResult = $('doneList').childElementCount > 0 || !$('doneErr').hidden
+  $('vDone').hidden = !hasResult || !!current
+  $('vIdle').hidden = !connected || !!current || hasResult
+  $('vHist').hidden = recent.length < 2
+}
+
+function showInfo(info) {
+  lastInfo = info
+  setText('file', info.file)
+  setText('page', info.page && info.page.name)
+  var sel = info.selection || []
+  setText('sel', sel.length === 0 ? '' : sel.length === 1 ? sel[0].name : sel.length + ' node', 'Tidak ada')
+  $('selHint').textContent = sel.length === 1
+    ? 'Bisa diganti: minta Claude "impor ulang dan replace yang kupilih".'
+    : 'Pilih satu section lalu minta Claude "replace yang kupilih".'
+}
+function setText(id, v, fallback) {
+  var el = $(id)
+  el.textContent = v || fallback || '-'
+  el.className = v ? '' : 'none'
+}
+
+function countNodes(nodes) {
+  var n = 0
+  ;(nodes || []).forEach(function (x) { n += 1 + countNodes(x.children) })
+  return n
+}
+
+function startImport(msg) {
+  var roots = msg.payload.roots || []
+  current = {
+    id: msg.id,
+    name: roots.map(function (r) { return r.name || r.id }).join(', '),
+    total: countNodes(roots),
+    started: Date.now(),
+  }
+  $('busyName').textContent = current.name
+  $('busyLabel').textContent = (msg.opts && msg.opts.mode === 'replace') || (msg.opts && msg.opts.replaceSelection) ? 'Mengganti' : 'Mengimpor'
+  $('busyStep').textContent = 'Menyiapkan gambar…'
+  $('busyCount').textContent = current.total + ' node'
+  $('bar').className = 'bar indet'
+  $('barFill').style.width = ''
+  setState('busy')
+}
+
+function progress(n) {
+  if (!current) return
+  var pct = Math.min(99, Math.round((n / Math.max(1, current.total)) * 100))
+  $('bar').className = 'bar'
+  $('barFill').style.width = pct + '%'
+  $('busyStep').textContent = 'Membangun layer…'
+  $('busyCount').textContent = n + ' / ' + current.total
+}
+
+function finish(msg) {
+  var secs = current ? ((Date.now() - current.started) / 1000).toFixed(1) + ' dtk' : ''
+  var name = current ? current.name : ''
+  current = null
+  var list = $('doneList')
+  list.innerHTML = ''
+  $('doneErr').hidden = true
+  $('doneTime').textContent = secs
+  if (msg.ok && msg.result) {
+    var r = msg.result
+    $('doneLabel').textContent = 'Selesai'
+    $('doneSummary').textContent = r.nodes + ' layer dibuat'
+    ;(r.created || []).forEach(function (c) {
+      var b = document.createElement('button')
+      b.className = 'item'
+      b.innerHTML = '<span class="k"></span><span class="n"></span><span class="z">Zoom ↗</span>'
+      b.querySelector('.k').textContent = c.type === 'SECTION' ? 'SEC' : c.type === 'FRAME' ? 'FRM' : c.type.slice(0, 3)
+      b.querySelector('.n').textContent = c.name
+      b.onclick = function () { toSandbox({ type: 'request', id: 'ui-' + Date.now(), action: 'focus', nodeId: c.id }) }
+      list.appendChild(b)
+    })
+    var w = r.warnings || []
+    $('doneWarn').hidden = w.length === 0
+    $('warnCount').textContent = w.length
+    $('warnList').innerHTML = ''
+    w.forEach(function (t) { var li = document.createElement('li'); li.textContent = t; $('warnList').appendChild(li) })
+    recent.unshift({ name: name, ok: true, info: r.nodes + ' layer · ' + secs })
+    wave.pulse()
+    setState('on')
+  } else {
+    $('doneLabel').textContent = 'Gagal'
+    $('doneSummary').textContent = name
+    $('doneErr').hidden = false
+    $('doneErr').textContent = msg.error || 'Terjadi kesalahan.'
+    $('doneWarn').hidden = true
+    recent.unshift({ name: name, ok: false, info: 'gagal' })
+    setState('error')
+    setTimeout(function () { if (state === 'error') setState(ws && ws.readyState === 1 ? 'on' : 'off') }, 4000)
+  }
+  recent = recent.slice(0, 5)
+  $('histList').innerHTML = recent.map(function (h) {
+    return '<div class="h"><b>' + esc(h.name) + '</b><span>' + (h.ok ? '' : '✕ ') + esc(h.info) + '</span></div>'
+  }).join('')
+  render()
+}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] }) }
+
+$('copyPrompt').onclick = function () {
+  var text = 'Impor <id node> dari <file .pen> ke Figma'
+  var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select()
+  try { document.execCommand('copy'); $('copyPrompt').textContent = 'Tersalin ✓' } catch (e) {}
+  ta.remove()
+  setTimeout(function () { $('copyPrompt').textContent = text }, 1400)
+}
+
+// ── Koneksi ─────────────────────────────────────────────────────────────────
 function toSandbox(msg) { parent.postMessage({ pluginMessage: msg }, '*') }
 function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)) }
 
 function connect() {
   try { ws = new WebSocket('ws://localhost:' + PORT) } catch (e) { setTimeout(connect, 2000); return }
   ws.onopen = function () {
-    setStatus('Tersambung ke Claude', 'on')
+    if (state !== 'busy') setState('on')
     send({ type: 'hello', role: 'plugin', info: lastInfo })
   }
   ws.onclose = function () {
-    setStatus('Menunggu server MCP (port ' + PORT + ')…', '')
+    if (state !== 'busy') setState('off')
     setTimeout(connect, 2000)
   }
   ws.onerror = function () {}
@@ -53,11 +425,10 @@ function connect() {
     try { msg = JSON.parse(ev.data) } catch (e) { return }
     if (msg.type !== 'request') return
     if (msg.action === 'import') {
-      setStatus('Mengimpor…', 'busy')
-      log('Impor ' + (msg.payload.roots || []).map(function (r) { return r.name || r.id }).join(', '))
+      startImport(msg)
       prepareImages(msg.payload.images || {}).then(function (bytes) {
         msg.payload.images = bytes.images
-        if (bytes.failed.length) msg.payload.imageFailures = bytes.failed
+        $('busyStep').textContent = 'Membangun layer…'
         toSandbox(msg)
       })
     } else {
@@ -69,19 +440,11 @@ function connect() {
 window.onmessage = function (ev) {
   var msg = ev.data && ev.data.pluginMessage
   if (!msg) return
-  if (msg.type === 'info') {
-    lastInfo = msg.info
-    document.getElementById('file').textContent = msg.info.file
-    document.getElementById('page').textContent = msg.info.page.name
-    document.getElementById('sel').textContent = msg.info.selection.length ? msg.info.selection.map(function (s) { return s.name }).join(', ') : '-'
-    send({ type: 'info', info: msg.info })
-    return
-  }
-  if (msg.type === 'progress') { setStatus('Mengimpor… ' + msg.nodes + ' node', 'busy'); send(msg); return }
+  if (msg.type === 'info') { showInfo(msg.info); send({ type: 'info', info: msg.info }); return }
+  if (msg.type === 'progress') { progress(msg.nodes); send(msg); return }
   if (msg.type === 'response') {
-    setStatus('Tersambung ke Claude', 'on')
-    if (msg.ok && msg.result && msg.result.created) log('Selesai: ' + msg.result.nodes + ' node, ' + msg.result.warnings.length + ' catatan')
-    else if (!msg.ok) log('Gagal: ' + msg.error)
+    if (String(msg.id).indexOf('ui-') === 0) return
+    if (current && msg.id === current.id) finish(msg)
     send(msg)
   }
 }
@@ -89,21 +452,18 @@ window.onmessage = function (ev) {
 // data URI -> Uint8Array. Figma hanya menerima PNG, JPEG, GIF: format lain dirender ulang ke PNG lewat canvas.
 function prepareImages(map) {
   var out = {}, failed = []
-  var keys = Object.keys(map)
-  return Promise.all(keys.map(function (k) {
+  return Promise.all(Object.keys(map).map(function (k) {
     var uri = map[k]
     var mime = (uri.match(/^data:([^;,]+)/) || [])[1] || ''
     if (/image\/(png|jpeg|gif)/.test(mime)) { out[k] = b64ToBytes(uri.split(',')[1]); return null }
     return rasterize(uri).then(function (b) { out[k] = b }).catch(function () { failed.push(k) })
   })).then(function () { return { images: out, failed: failed } })
 }
-
 function b64ToBytes(b64) {
   var bin = atob(b64), bytes = new Uint8Array(bin.length)
   for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   return bytes
 }
-
 function rasterize(uri) {
   return new Promise(function (resolve, reject) {
     var img = new Image()
@@ -122,6 +482,7 @@ function rasterize(uri) {
   })
 }
 
+render()
 toSandbox({ type: 'ui-ready' })
 connect()
 </script>

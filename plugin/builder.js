@@ -361,7 +361,8 @@ var PenBuilder = (function () {
     if (!node) return null
     parent.appendChild(node)
     ctx.made++
-    if (ctx.made % 250 === 0) { ctx.onProgress(ctx.made); await new Promise(function (r) { setTimeout(r, 0) }) }
+    if (ctx.made % 50 === 0) ctx.onProgress(ctx.made)
+    if (ctx.made % 250 === 0) await new Promise(function (r) { setTimeout(r, 0) })
 
     var absolute = parentAuto && pn.layoutPosition === 'absolute'
     if (absolute) node.layoutPositioning = 'ABSOLUTE'
