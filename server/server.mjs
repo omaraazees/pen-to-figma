@@ -94,7 +94,7 @@ server.registerTool(
       'Library imports (alias seperti H:), komponen dan override, variabel, tema, ikon, dan gambar diselesaikan otomatis.',
       'Mode "new": hasil ditaruh di kanan semua isi page dengan jarak 600 px, atau di posisi kanvas pen kalau arrange="pen". Root frame tanpa layout yang berisi anak dijadikan Section (asSection).',
       'Mode "replace": mengganti satu node Figma (replaceNodeId, atau replaceSelection=true untuk node yang sedang dipilih) di posisi dan urutan yang sama; nama lama dipertahankan kecuali keepName=false.',
-      'Mode "update": tiap node dicari padanannya di page (penanda asal dari impor sebelumnya, atau nama yang unik) lalu diganti di tempat; yang belum ada diimpor sebagai baru; kalau padanannya lebih dari satu (kembaran dari impor lama), satu diganti dan sisanya dihapus, kecuali duplicates="skip". Bisa banyak node sekaligus.',
+      'Mode "update": tiap node dicari padanannya di page lewat penanda asal yang dipasang plugin ini saat impor (desain lain tidak pernah disentuh; salinan buatan orang dikenali dan dibiarkan; hasil impor yang isinya sudah diubah orang dilewati kecuali overwriteEdited=true; nama hanya dipakai kalau matchByName=true) lalu diganti di tempat; yang belum ada diimpor sebagai baru; kalau hasil impor asli untuk node yang sama lebih dari satu, satu diganti dan sisanya dihapus, kecuali duplicates="skip". Bisa banyak node sekaligus.',
       'Nama layer tidak pernah diberi tambahan "pen.dev" atau nama tool.',
     ].join(' '),
     inputSchema: {
@@ -108,6 +108,8 @@ server.registerTool(
       keepName: z.boolean().optional().describe('Mode replace: pakai nama node lama (default true)'),
       fallbackFamily: z.string().optional().describe('Font pengganti kalau font pen tidak terpasang (default Inter)'),
       duplicates: z.enum(['replace', 'skip']).optional().describe('Mode update, kalau padanan di page lebih dari satu: "replace" (default) mengganti satu dan menghapus kembaran lainnya, "skip" melewati node itu'),
+      overwriteEdited: z.boolean().optional().describe('Mode update: tetap timpa hasil impor yang isinya sudah diubah orang di Figma (jumlah layer atau teks berbeda dari saat diimpor). Default false: dilewati dan dilaporkan di editedSkipped'),
+      matchByName: z.boolean().optional().describe('Mode update: ikut cocokkan node tanpa penanda lewat nama yang persis sama (untuk section lama atau buatan alat lain). Default false: hanya node buatan plugin ini yang disentuh'),
       arrange: z.enum(['row', 'pen']).optional().describe('Mode new: "row" (default) berjajar di kanan isi page, "pen" memakai posisi kanvas pen'),
     },
   },
@@ -127,6 +129,9 @@ server.registerTool(
         keepName: args.keepName,
         fallbackFamily: args.fallbackFamily,
         duplicates: args.duplicates,
+        matchByName: args.matchByName,
+        overwriteEdited: args.overwriteEdited,
+        sourceFile: path.basename(file),
       }
       if (args.arrange === 'pen' && opts.mode !== 'replace') {
         // Posisi kanvas hanya ada untuk node level atas; node bersarang tetap berjajar di kanan.
@@ -160,6 +165,8 @@ server.registerTool(
       return text({
         created: result.created,
         removed: result.removed ?? [],
+        copiesLeft: result.copiesLeft ?? [],
+        editedSkipped: result.editedSkipped ?? [],
         figmaNodesCreated: result.nodes,
         penNodes: norm.stats.nodes,
         page: result.page,
@@ -176,15 +183,16 @@ server.registerTool(
   {
     title: 'Rapikan posisi di Figma mengikuti kanvas pen',
     description:
-      'Memindahkan node level atas di page Figma ke posisi yang sama dengan kanvas file .pen (x dan y root). Node dicocokkan lewat penanda asal yang dipasang saat impor, atau lewat nama yang unik untuk hasil impor lama. Hanya posisi yang berubah; node yang tidak berasal dari file .pen ini tidak disentuh.',
+      'Memindahkan node level atas di page Figma ke posisi yang sama dengan kanvas file .pen (x dan y root). Node dicocokkan lewat penanda asal yang dipasang plugin ini saat impor; lewat nama hanya kalau matchByName=true. Kalau page berisi desain lain, seluruh susunan otomatis ditaruh di kanan desain itu (jarak 600, rata atas) supaya tidak menimpa. Hanya posisi yang berubah; node yang tidak berasal dari file .pen ini tidak disentuh.',
     inputSchema: {
       file: z.string().describe('Path file .pen, boleh diawali ~/'),
       pageId: z.string().optional().describe('Id page Figma; default page yang sedang terbuka'),
-      offsetX: z.number().optional().describe('Geser semua hasil secara horizontal (default 0)'),
-      offsetY: z.number().optional().describe('Geser semua hasil secara vertikal (default 0)'),
+      offsetX: z.number().optional().describe('Geser semua hasil secara horizontal. Tanpa offsetX/offsetY geseran otomatis: di kanan desain lain kalau ada, atau koordinat pen apa adanya'),
+      offsetY: z.number().optional().describe('Geser semua hasil secara vertikal'),
+      matchByName: z.boolean().optional().describe('Ikut pindahkan node tanpa penanda yang namanya persis sama dengan root pen. Default false'),
     },
   },
-  async ({ file, pageId, offsetX, offsetY }) => {
+  async ({ file, pageId, offsetX, offsetY, matchByName }) => {
     try {
       const list = await listFrames(expand(file))
       const items = list.items
@@ -192,7 +200,7 @@ server.registerTool(
         .map((n) => ({ id: n.id, name: n.name, x: n.x, y: n.y }))
       if (!items.length) return fail('Tidak ada node level atas dengan posisi di file ini.')
       await waitForPlugin()
-      return text(await bridge.request('arrange', { items, opts: { pageId, offsetX, offsetY } }, { timeoutMs: 60000 }))
+      return text(await bridge.request('arrange', { items, opts: { pageId, offsetX, offsetY, matchByName, sourceFile: path.basename(expand(file)) } }, { timeoutMs: 60000 }))
     } catch (err) {
       return fail(err.message)
     }

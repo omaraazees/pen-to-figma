@@ -7,13 +7,11 @@
     color-scheme: light dark;
     --bg: var(--figma-color-bg, #ffffff);
     --text: var(--figma-color-text, #1e1e1e);
-    --border: var(--figma-color-border, #e6e6e6);
-    --wave: 120, 120, 120;
     --accent: #9a9a9a;
   }
-  body[data-state="on"] { --wave: 20, 174, 92; --accent: #14ae5c; }
-  body[data-state="busy"] { --wave: 255, 140, 0; --accent: #ff8c00; }
-  body[data-state="error"] { --wave: 242, 72, 34; --accent: #f24822; }
+  body[data-state="on"] { --accent: #14ae5c; }
+  body[data-state="busy"] { --accent: #ff8c00; }
+  body[data-state="error"] { --accent: #f24822; }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body {
@@ -22,29 +20,16 @@
     display: grid; place-items: center;
   }
 
-  /* ── Gelombang ASCII ── */
-  #wave {
-    position: fixed; inset: 0; margin: 0; z-index: 0; pointer-events: none; user-select: none;
-    font: 10px/10px "SF Mono", Menlo, ui-monospace, monospace; letter-spacing: 0;
-    color: rgba(var(--wave), 0.55); white-space: pre; overflow: hidden;
-    transition: color .6s ease;
-  }
-
-  /* Sengaja tanpa backdrop-filter: blur di atas latar bergerak berat untuk GPU. */
+  /* Panel sengaja tanpa animasi apa pun: satu titik berwarna dan satu baris teks. Selama impor, Figma sibuk membuat
+     ribuan node, jadi panel tidak boleh ikut memakai waktu render. */
   .pill {
-    position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
-    border-radius: 99px; font-weight: 500; font-size: 10.5px; border: 1px solid var(--border); white-space: nowrap;
-    background: color-mix(in srgb, var(--bg) 92%, transparent); font-variant-numeric: tabular-nums;
+    display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+    font-weight: 500; font-size: 11px; font-variant-numeric: tabular-nums;
   }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgba(var(--wave), .6); }
-  body[data-state="on"] .dot, body[data-state="busy"] .dot { animation: ping 1.8s ease-out infinite; }
-  body[data-state="busy"] .dot { animation-duration: .9s; }
-  @keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(var(--wave), .55); } 100% { box-shadow: 0 0 0 7px rgba(var(--wave), 0); } }
-  @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 </style>
 </head>
 <body data-state="off">
-<pre id="wave" aria-hidden="true"></pre>
 <span class="pill" id="pill" role="status"><span class="dot"></span><span id="pillText">Belum tersambung</span></span>
 
 <script>
@@ -55,103 +40,6 @@ var state = 'off'          // off | on | busy | error
 var current = null         // { id, total }
 var $ = function (id) { return document.getElementById(id) }
 
-// ── Gelombang ASCII ─────────────────────────────────────────────────────────
-// Dibuat ringan: maksimal 12 fps, berhenti saat panel tersembunyi atau 30 detik tanpa aktivitas,
-// dan diam total bila sistem meminta "kurangi gerakan".
-var wave = (function () {
-  var el = $('wave')
-  var RAMP = ' .·:-=+*≈#%@'
-  var N = RAMP.length
-  var FRAME_MS = 1000 / 12
-  var IDLE_MS = 30000
-  var cols = 0, rows = 0, t = 0, last = 0, acc = 0, pulse = 0
-  var speed = 0.25, energy = 0.5, targetSpeed = 0.25, targetEnergy = 0.5
-  var running = false, lastActivity = Date.now(), raf = 0
-  var rowWeight = [], colA = [], colB = []
-  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-  function measure() {
-    cols = Math.ceil(window.innerWidth / 6.02) + 1
-    rows = Math.ceil(window.innerHeight / 10) + 1
-    rowWeight = []; colA = []; colB = []
-    for (var y = 0; y < rows; y++) rowWeight.push(0.35 + (y / rows) * 0.9)
-    for (var x = 0; x < cols; x++) { colA.push(x * 0.16); colB.push(x * 0.04) }
-    draw()
-  }
-
-  function draw() {
-    var out = ''
-    var cx = cols * 0.5, cy = rows * 1.15
-    var usePulse = pulse > 0.02
-    var k = energy / 3.2
-    for (var y = 0; y < rows; y++) {
-      var line = ''
-      var wy = Math.sin(y * 0.11 + t) * 1.4 + t * 2.1
-      var py = y * 0.23 - t * 1.6
-      var dy = (y - cy) * 2
-      for (var x = 0; x < cols; x++) {
-        var v = Math.sin(colA[x] + wy) + Math.sin(py + colB[x]) + 0.7 * Math.sin((x + y * 1.7) * 0.07 - t * 1.1)
-        if (usePulse) {
-          var dx = x - cx, d = Math.sqrt(dx * dx + dy * dy)
-          v += pulse * 2.2 * Math.sin(d * 0.35 - t * 9) * Math.exp(-d * 0.02)
-        }
-        var i = ((v * k + 0.5 * energy) * rowWeight[y] * N) | 0
-        line += RAMP[i < 0 ? 0 : i >= N ? N - 1 : i]
-      }
-      out += line + '\n'
-    }
-    el.textContent = out
-  }
-
-  function loop(now) {
-    raf = 0
-    if (!running) return
-    var dt = last ? now - last : 0
-    last = now
-    acc += dt
-    if (acc >= FRAME_MS) {
-      var step = Math.min(0.2, acc / 1000)
-      acc = 0
-      speed += (targetSpeed - speed) * 0.15
-      energy += (targetEnergy - energy) * 0.15
-      pulse *= 0.85
-      t += step * speed
-      draw()
-      if (state !== 'busy' && pulse < 0.02 && Date.now() - lastActivity > IDLE_MS) { stop(); return }
-    }
-    raf = requestAnimationFrame(loop)
-  }
-  function start() {
-    lastActivity = Date.now()
-    if (reduce || running || document.hidden) return
-    running = true; last = 0; acc = FRAME_MS
-    raf = requestAnimationFrame(loop)
-  }
-  function stop() {
-    running = false
-    if (raf) cancelAnimationFrame(raf)
-    raf = 0
-  }
-
-  measure()
-  var resizeTimer = 0
-  window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(measure, 150) })
-  document.addEventListener('visibilitychange', function () { document.hidden ? stop() : start() })
-  window.addEventListener('pointermove', function () { if (!running) start(); else lastActivity = Date.now() }, { passive: true })
-  start()
-
-  return {
-    set: function (s) {
-      if (s === 'busy') { targetSpeed = 1.6; targetEnergy = 1.0 }
-      else if (s === 'on') { targetSpeed = 0.55; targetEnergy = 0.75 }
-      else if (s === 'error') { targetSpeed = 0.9; targetEnergy = 0.8 }
-      else { targetSpeed = 0.25; targetEnergy = 0.5 }
-      if (reduce) { energy = targetEnergy; draw() } else start()
-    },
-    pulse: function () { pulse = 1; start() },
-  }
-})()
-
 // ── Status ──────────────────────────────────────────────────────────────────
 // Panel sengaja hanya menampilkan satu status. Rincian impor (layer, peringatan, galat) dibaca Claude dari hasil tool.
 var LABEL = { on: 'Tersambung', busy: 'Mengimpor', error: 'Gagal', off: 'Belum tersambung' }
@@ -160,7 +48,6 @@ function setState(s, detail) {
   document.body.dataset.state = s
   $('pillText').textContent = LABEL[s]
   $('pill').title = detail || ''
-  wave.set(s)
 }
 
 function countNodes(nodes) {
@@ -177,13 +64,14 @@ function startImport(msg) {
 function progress(n) {
   if (!current) return
   var pct = Math.min(99, Math.round((n / Math.max(1, current.total)) * 100))
+  if (pct === current.pct) return
+  current.pct = pct
   $('pillText').textContent = LABEL.busy + ' ' + pct + '%'
 }
 
 function finish(msg) {
   current = null
   if (msg.ok) {
-    wave.pulse()
     setState('on')
   } else {
     setState('error', msg.error || 'Terjadi kesalahan.')

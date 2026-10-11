@@ -38,7 +38,7 @@ Tool yang tersedia untuk Claude:
 |---|---|
 | `pen_list` | Daftar node di file `.pen` (id, nama, ukuran). Tidak butuh plugin. |
 | `pen_import` | Impor node ke Figma. Mode `new` (ditaruh di kanan isi page, jarak 600, atau di posisi kanvas pen dengan `arrange: "pen"`) atau `replace` (ganti node tertentu atau yang sedang dipilih, posisi dan nama lama dipertahankan), atau `update` (tiap node mencari padanannya sendiri di page lalu diganti di tempat; yang belum ada jadi impor baru; kalau ada kembaran dari impor lama, satu diganti dan sisanya dihapus). |
-| `pen_figma_arrange` | Rapikan: pindahkan hasil impor di page ke posisi yang sama dengan kanvas pen. Hanya posisi yang berubah. |
+| `pen_figma_arrange` | Rapikan: pindahkan hasil impor di page ke posisi yang sama dengan kanvas pen. Kalau page berisi desain lain, susunan otomatis ditaruh di kanannya supaya tidak menimpa. Hanya posisi yang berubah. |
 | `pen_figma_status` | Cek plugin tersambung, file, page, dan pilihan aktif. |
 | `pen_figma_focus` | Zoom ke node hasil impor. |
 
@@ -68,10 +68,23 @@ warna solid. Komponen yang tidak ditemukan jadi kotak magenta bernama "Komponen 
 ## Keamanan
 
 - Plugin hanya boleh tersambung ke `localhost:3056` (lihat `manifest.json`), tidak ke internet.
-- Tool hanya membuat node baru, mengganti satu node yang disebut secara eksplisit, atau memindahkan posisi hasil
-  impor (`pen_figma_arrange`). Mode `update` juga menghapus kembaran hasil impor yang sama (dicocokkan lewat
-  penanda asal atau nama root yang persis sama) dan melaporkannya di `removed`; matikan dengan `duplicates: "skip"`. Tidak ada tool edit atau
-  hapus bebas.
+- Tool hanya menyentuh node buatannya sendiri. Tiap hasil impor diberi penanda asal (plugin data, tidak terlihat di
+  nama layer) berisi id node pen dan nama berkas. Mode `update` dan `pen_figma_arrange` hanya mencari node
+  berpenanda itu, jadi desain orang lain di file yang sama tidak pernah diganti, dipindah, atau dihapus.
+- Salinan buatan orang dikenali dan dibiarkan. Penanda mencatat id node aslinya; salinan di Figma membawa penanda
+  yang sama tapi id-nya berbeda, jadi mode `update` tidak mengganti atau menghapusnya, hanya melaporkannya di
+  `copiesLeft`.
+- Hasil impor yang isinya sudah diubah orang tidak ditimpa. Saat impor, plugin mencatat jumlah layer dan jumlah
+  karakter teks. Kalau saat `update` angkanya beda, node itu dilewati dan dilaporkan di `editedSkipped`. Timpa
+  dengan `overwriteEdited: true`. Yang tidak terdeteksi: perubahan warna, posisi, atau ukuran saja.
+- Kalau hasil impor asli untuk root yang sama lebih dari satu (impor baru dijalankan dua kali), satu diganti dan
+  sisanya dihapus, dilaporkan di `removed`. Matikan dengan `duplicates: "skip"`.
+- Figma tidak menyimpan siapa pembuat tiap layer, jadi plugin tidak bisa tahu nama desainernya. Yang dicatat hanya
+  siapa yang menjalankan impor (`importedBy`).
+- `matchByName: true` memperluas pencocokan ke node tanpa penanda yang namanya persis sama. Pakai hanya untuk
+  section lama, dan cek dulu isi page-nya.
+- Susunan kanvas pen (`arrange: "pen"`, `pen_figma_arrange`) otomatis ditaruh di kanan desain lain di page.
+- Mode `replace` mengganti tepat satu node yang disebut. Tidak ada tool edit atau hapus bebas.
 
 ## Kalau format .pen atau Figma berubah
 

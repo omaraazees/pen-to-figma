@@ -363,7 +363,7 @@ var PenBuilder = (function () {
     if (!node) return null
     parent.appendChild(node)
     ctx.made++
-    if (ctx.made % 50 === 0) ctx.onProgress(ctx.made)
+    if (ctx.made % 200 === 0) ctx.onProgress(ctx.made)
     if (ctx.made % 250 === 0) await new Promise(function (r) { setTimeout(r, 0) })
 
     var absolute = parentAuto && pn.layoutPosition === 'absolute'
@@ -720,26 +720,63 @@ var PenBuilder = (function () {
 
   // Penanda asal (id node pen) di plugin data. Tidak terlihat di nama layer.
   // Dipasang di root dan di anak langsung section, supaya impor berikutnya bisa menemukan dan menggantinya.
-  function markSource(node, id) {
-    try { if (id) node.setPluginData('sourceId', String(id)) } catch (e) {}
+  function markSource(node, id, file) {
+    try {
+      if (id) node.setPluginData('sourceId', String(id))
+      if (file) node.setPluginData('sourceFile', String(file))
+      // Id node sendiri ikut dicatat. Salinan yang dibuat orang di Figma membawa penanda ini tapi id-nya berbeda,
+      // jadi salinan bisa dibedakan dari hasil impor asli.
+      node.setPluginData('selfId', node.id)
+      if (figma.currentUser && figma.currentUser.name) node.setPluginData('importedBy', String(figma.currentUser.name))
+    } catch (e) {}
+  }
+  // Hasil impor asli (bukan salinan buatan orang). Penanda lama tanpa selfId dianggap asli.
+  function isOriginal(node) {
+    var self = ''
+    try { self = node.getPluginData('selfId') || '' } catch (e) {}
+    return !self || self === node.id
+  }
+  // Sidik isi: jumlah layer di dalam node dan jumlah karakter teksnya, dicatat sesudah impor. Kalau saat impor
+  // berikutnya angkanya beda, ada orang yang menambah, menghapus, atau mengubah teks di dalamnya.
+  function fingerprint(node) {
+    if (!('findAll' in node)) return '0:0'
+    var all = node.findAll(function () { return true })
+    var chars = 0
+    for (var i = 0; i < all.length; i++) if (all[i].type === 'TEXT') chars += all[i].characters.length
+    return all.length + ':' + chars
+  }
+  function stampFingerprint(node) {
+    try { node.setPluginData('contentPrint', fingerprint(node)) } catch (e) {}
+  }
+  function editedSinceImport(node) {
+    var saved = ''
+    try { saved = node.getPluginData('contentPrint') || '' } catch (e) {}
+    return saved !== '' && saved !== fingerprint(node)
   }
   function sourceOf(node) {
     try { return node.getPluginData('sourceId') || '' } catch (e) { return '' }
   }
+  // Penanda dari berkas lain tidak dianggap cocok. Penanda lama tanpa nama berkas tetap diterima.
+  function sameFile(node, file) {
+    var f = ''
+    try { f = node.getPluginData('sourceFile') || '' } catch (e) {}
+    return !f || !file || f === String(file)
+  }
 
-  // Mencari node Figma yang berasal dari node pen ini: lewat penanda asal, lalu (untuk hasil impor lama tanpa
-  // penanda) lewat nama yang unik di level atas page dan di dalam section. Mengembalikan daftar kandidat.
-  function findExisting(page, root) {
+  // Mencari node Figma yang berasal dari node pen ini. Bawaannya hanya lewat penanda asal, yaitu node yang memang
+  // dibuat plugin ini (termasuk salinannya, karena salinan di Figma membawa penanda yang sama). Desain orang lain
+  // tidak punya penanda, jadi tidak pernah ikut terpilih. Pencocokan lewat nama hanya kalau diminta (byName), untuk
+  // section lama yang dibuat sebelum penanda ada atau lewat alat lain.
+  function findExisting(page, root, file, byName) {
     var marked = []
     try { marked = page.findAllWithCriteria({ pluginData: { keys: ['sourceId'] } }) } catch (e) { marked = [] }
     var hits = []
-    for (var i = 0; i < marked.length; i++) if (sourceOf(marked[i]) === String(root.id)) hits.push(marked[i])
-    if (!root.name) return hits
+    for (var i = 0; i < marked.length; i++) if (sourceOf(marked[i]) === String(root.id) && sameFile(marked[i], file)) hits.push(marked[i])
+    if (!byName || !root.name) return hits
     var name = String(root.name)
     var hadMarked = hits.length > 0
     for (var j = 0; j < page.children.length; j++) {
       var c = page.children[j]
-      // Level atas page: node tanpa penanda dengan nama root yang sama dianggap hasil impor lama (kembaran).
       if (c.name === name && !sourceOf(c)) hits.push(c)
       // Di dalam section, nama hanya dipakai kalau belum ada yang berpenanda (nama layar sering berulang).
       if (!hadMarked && c.type === 'SECTION') {
@@ -762,7 +799,7 @@ var PenBuilder = (function () {
       for (var i = 0; i < kids.length; i++) {
         try {
           var kid = await createNode(kids[i], sec, false, ctx)
-          if (kid) markSource(kid, kids[i].id)
+          if (kid) markSource(kid, kids[i].id, ctx.opts.sourceFile)
         } catch (e) { ctx.warn('Node ' + (kids[i] && kids[i].id) + ' gagal: ' + e.message) }
       }
       return sec
@@ -806,6 +843,8 @@ var PenBuilder = (function () {
     var gap = opts.gap !== undefined ? opts.gap : 600
     var created = []
     var removed = []
+    var copies = []
+    var edited = []
     var fixedOld = null
     if (opts.mode === 'replace') {
       if (roots.length !== 1) throw new Error('Mode replace hanya untuk satu node.')
@@ -817,33 +856,64 @@ var PenBuilder = (function () {
     var cursorX = bounds.right === null ? 0 : bounds.right + gap
     var top = bounds.top === null ? 0 : bounds.top
 
+    // Susunan kanvas pen: geseran diambil dari hasil impor yang sudah ada di page (supaya impor bertahap tetap
+    // satu susunan). Kalau belum ada tapi page berisi desain lain, susunan ditaruh di kanan desain itu.
+    var posOff = { dx: 0, dy: 0 }
+    if (opts.positions) {
+      var anchor = null, foreign = []
+      for (var pc = 0; pc < page.children.length; pc++) {
+        var ch = page.children[pc]
+        if (!('x' in ch)) continue
+        var chSrc = sourceOf(ch)
+        if (chSrc && opts.positions[chSrc] && sameFile(ch, opts.sourceFile)) { if (!anchor) anchor = { node: ch, pos: opts.positions[chSrc] } }
+        else foreign.push(ch)
+      }
+      if (anchor) posOff = { dx: anchor.node.x - (Number(anchor.pos.x) || 0), dy: anchor.node.y - (Number(anchor.pos.y) || 0) }
+      else if (foreign.length) {
+        var all = []
+        for (var pk in opts.positions) all.push(opts.positions[pk])
+        posOff = besideOthers(foreign, all, gap)
+      }
+    }
+
     for (var r = 0; r < roots.length; r++) {
       var root = roots[r]
       var old = fixedOld
       if (opts.mode === 'update') {
-        // Ganti desain yang sudah ada kalau ketemu tepat satu; kalau belum ada, impor sebagai baru.
-        var hits = findExisting(page, root)
+        // Ganti hasil impor yang sudah ada; kalau belum ada, impor sebagai baru.
+        var found = findExisting(page, root, opts.sourceFile, opts.matchByName === true)
+        // Salinan buatan orang (penanda sama, id beda) tidak pernah diganti atau dihapus, hanya dilaporkan.
+        var hits = []
+        for (var hf = 0; hf < found.length; hf++) {
+          if (sourceOf(found[hf]) && !isOriginal(found[hf])) copies.push({ id: found[hf].id, name: found[hf].name, copyOf: root.id })
+          else hits.push(found[hf])
+        }
         if (hits.length > 1) {
-          // Aman dihapus hanya kalau jelas kembaran: berpenanda asal yang sama, atau node level atas page dengan
-          // nama root yang sama. Layar tanpa penanda di dalam section bisa saja layar lain yang kebetulan senama.
+          // Lebih dari satu hasil impor asli untuk root yang sama (misalnya impor baru dijalankan dua kali).
           var unsure = false
           for (var hu = 0; hu < hits.length; hu++) if (!sourceOf(hits[hu]) && hits[hu].parent !== page) unsure = true
           if (opts.duplicates === 'skip' || unsure) {
             ctx.warn('"' + (root.name || root.id) + '" dilewati: ada ' + hits.length + ' node yang cocok di page, tidak jelas mana yang diganti.')
             continue
           }
-          // Kembaran dari impor lama: satu diganti di tempat, sisanya dihapus. Yang dipertahankan posisinya adalah
-          // yang punya penanda asal (hasil impor terbaru); kalau tidak ada, yang paling atas di urutan layer.
           var keep = hits[hits.length - 1]
           for (var hi = 0; hi < hits.length; hi++) if (sourceOf(hits[hi])) keep = hits[hi]
+          var blocked = false
           for (var hj = 0; hj < hits.length; hj++) {
             if (hits[hj] === keep) continue
+            // Kembaran yang isinya sudah diubah orang tidak dihapus.
+            if (opts.overwriteEdited !== true && editedSinceImport(hits[hj])) { edited.push({ id: hits[hj].id, name: hits[hj].name, source: root.id, kept: 'kembaran' }); continue }
             removed.push({ id: hits[hj].id, name: hits[hj].name, duplicateOf: root.id })
             hits[hj].remove()
           }
           hits = [keep]
         }
         old = hits.length === 1 ? hits[0] : null
+        // Hasil impor yang isinya sudah diubah di Figma tidak ditimpa, kecuali diminta.
+        if (old && opts.overwriteEdited !== true && editedSinceImport(old)) {
+          edited.push({ id: old.id, name: old.name, source: root.id })
+          continue
+        }
       }
       var asSection = opts.asSection === true || (opts.asSection !== false && (old ? old.type === 'SECTION' : root.type === 'frame' && root.layout === 'none' && (root.children || []).length > 0))
       var container = old ? old.parent : page
@@ -864,14 +934,23 @@ var PenBuilder = (function () {
         old.remove()
       } else if (opts.positions && opts.positions[root.id]) {
         // Susunan kanvas pen: posisi root dipakai apa adanya
-        made.x = Number(opts.positions[root.id].x) || 0
-        made.y = Number(opts.positions[root.id].y) || 0
+        made.x = (Number(opts.positions[root.id].x) || 0) + posOff.dx
+        made.y = (Number(opts.positions[root.id].y) || 0) + posOff.dy
       } else {
         made.x = cursorX
         made.y = top
         cursorX += made.width + gap
       }
-      markSource(made, root.id)
+      markSource(made, root.id, opts.sourceFile)
+      stampFingerprint(made)
+      // Layar di dalam section diganti: sidik isi section induknya ikut diperbarui, supaya tidak terbaca diubah orang.
+      if (old) {
+        for (var up = made.parent; up && up.type !== 'PAGE' && up.type !== 'DOCUMENT'; up = up.parent) {
+          var had = ''
+          try { had = up.getPluginData('contentPrint') || '' } catch (e) {}
+          if (had) stampFingerprint(up)
+        }
+      }
       var entry = { id: made.id, name: made.name, type: made.type, width: made.width, height: made.height }
       if (old) entry.replaced = replacedId
       created.push(entry)
@@ -881,7 +960,25 @@ var PenBuilder = (function () {
     if (missingFonts.length) ctx.warn('Font tidak terpasang, diganti ' + ctx.fontBook.fallbackFamily + ': ' + missingFonts.join(', '))
     for (var c in ctx.counts) ctx.warn(ctx.counts[c] + 'x ' + c)
     if (removed.length) ctx.warn(removed.length + ' kembaran lama dihapus: ' + removed.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
-    return { created: created, removed: removed, nodes: ctx.made, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+    if (copies.length) ctx.warn(copies.length + ' salinan buatan orang dibiarkan: ' + copies.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
+    if (edited.length) ctx.warn(edited.length + ' hasil impor tidak ditimpa karena isinya sudah diubah di Figma: ' + edited.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', ') + '. Pakai overwriteEdited kalau memang mau ditimpa.')
+    return { created: created, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+  }
+
+  // Geseran supaya susunan pen (posisi items) berada di kanan node lain, rata atas.
+  function besideOthers(others, items, gap) {
+    var right = null, top = null, minX = null, minY = null
+    for (var i = 0; i < others.length; i++) {
+      var o = others[i]
+      right = right === null ? o.x + o.width : Math.max(right, o.x + o.width)
+      top = top === null ? o.y : Math.min(top, o.y)
+    }
+    for (var j = 0; j < items.length; j++) {
+      var ix = Number(items[j].x) || 0, iy = Number(items[j].y) || 0
+      minX = minX === null ? ix : Math.min(minX, ix)
+      minY = minY === null ? iy : Math.min(minY, iy)
+    }
+    return { dx: right + (gap !== undefined ? gap : 600) - minX, dy: top - minY }
   }
 
   /**
@@ -905,24 +1002,37 @@ var PenBuilder = (function () {
     }
     var figNameCount = {}
     for (var j = 0; j < page.children.length; j++) figNameCount[page.children[j].name] = (figNameCount[page.children[j].name] || 0) + 1
-    var dx = Number(opts.offsetX) || 0, dy = Number(opts.offsetY) || 0
-    var moved = [], used = {}, skipped = []
+    var used = {}, skipped = [], pairs = [], others = []
     for (var k = 0; k < page.children.length; k++) {
       var n = page.children[k]
       if (!('x' in n)) continue
       var sid = sourceOf(n)
-      var it = sid && byId[sid] ? byId[sid] : null
-      if (!it && !sid && nameCount[n.name] === 1 && figNameCount[n.name] === 1) it = byName[n.name]
-      if (!it) continue
-      if (used[it.id]) { skipped.push({ id: n.id, name: n.name, reason: 'kembar' }); continue }
+      var it = sid && byId[sid] && sameFile(n, opts.sourceFile) ? byId[sid] : null
+      if (!it && !sid && opts.matchByName === true && nameCount[n.name] === 1 && figNameCount[n.name] === 1) it = byName[n.name]
+      if (!it) { others.push(n); continue }
+      if (used[it.id]) { skipped.push({ id: n.id, name: n.name, reason: 'kembar' }); others.push(n); continue }
       used[it.id] = true
-      var x = (Number(it.x) || 0) + dx, y = (Number(it.y) || 0) + dy
-      if (n.x !== x || n.y !== y) { n.x = x; n.y = y }
-      moved.push({ id: n.id, name: n.name, x: x, y: y })
+      pairs.push({ node: n, item: it })
+    }
+    // Geseran: angka dari pemanggil dipakai apa adanya. Tanpa itu, kalau page berisi desain lain, seluruh susunan
+    // pen ditaruh di kanan isi itu (jarak 600, rata atas) supaya tidak pernah menimpa. Page yang isinya hanya hasil
+    // impor memakai koordinat pen langsung.
+    var auto = opts.offsetX === undefined && opts.offsetY === undefined
+    var dx = Number(opts.offsetX) || 0, dy = Number(opts.offsetY) || 0
+    if (auto && others.length && pairs.length) {
+      var off = besideOthers(others, pairs.map(function (q) { return q.item }), opts.gap)
+      dx = off.dx; dy = off.dy
+    }
+    var moved = []
+    for (var m = 0; m < pairs.length; m++) {
+      var node = pairs[m].node, item = pairs[m].item
+      var x = (Number(item.x) || 0) + dx, y = (Number(item.y) || 0) + dy
+      if (node.x !== x || node.y !== y) { node.x = x; node.y = y }
+      moved.push({ id: node.id, name: node.name, x: x, y: y })
     }
     var unmatched = []
     for (var u = 0; u < items.length; u++) if (!used[items[u].id]) unmatched.push({ id: items[u].id, name: items[u].name })
-    return { moved: moved, skipped: skipped, notInFigma: unmatched, page: { id: page.id, name: page.name } }
+    return { moved: moved, skipped: skipped, notInFigma: unmatched, offset: { x: dx, y: dy, auto: auto && others.length > 0 }, otherNodes: others.length, page: { id: page.id, name: page.name } }
   }
 
   return { build: build, arrange: arrange, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
