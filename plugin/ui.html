@@ -1,0 +1,129 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 14px; font: 12px/1.45 Inter, system-ui, sans-serif; color: var(--figma-color-text, #222); background: var(--figma-color-bg, #fff); }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #c9c9c9; flex: none; }
+  .dot.on { background: #14ae5c; }
+  .dot.busy { background: #ffa629; }
+  h1 { font-size: 13px; font-weight: 600; margin: 0; }
+  .muted { color: var(--figma-color-text-secondary, #777); }
+  .box { margin-top: 12px; padding: 10px; border-radius: 6px; background: var(--figma-color-bg-secondary, #f5f5f5); }
+  #log { margin-top: 10px; max-height: 92px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
+  code { font-size: 11px; }
+</style>
+</head>
+<body>
+  <div class="row"><span id="dot" class="dot"></span><h1 id="status">Menyambung ke Claude…</h1></div>
+  <div class="box">
+    <div class="muted">File: <span id="file">-</span></div>
+    <div class="muted">Page: <span id="page">-</span></div>
+    <div class="muted">Pilihan: <span id="sel">-</span></div>
+  </div>
+  <div id="log" class="muted">Biarkan panel ini terbuka. Minta Claude: "impor &lt;id&gt; dari file .pen ke Figma".</div>
+<script>
+var PORT = 3056
+var ws = null
+var lastInfo = null
+var dot = document.getElementById('dot')
+var statusEl = document.getElementById('status')
+var logEl = document.getElementById('log')
+
+function log(t) { logEl.textContent = t + '\n' + logEl.textContent.slice(0, 2000) }
+function setStatus(text, cls) { statusEl.textContent = text; dot.className = 'dot ' + (cls || '') }
+function toSandbox(msg) { parent.postMessage({ pluginMessage: msg }, '*') }
+function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)) }
+
+function connect() {
+  try { ws = new WebSocket('ws://localhost:' + PORT) } catch (e) { setTimeout(connect, 2000); return }
+  ws.onopen = function () {
+    setStatus('Tersambung ke Claude', 'on')
+    send({ type: 'hello', role: 'plugin', info: lastInfo })
+  }
+  ws.onclose = function () {
+    setStatus('Menunggu server MCP (port ' + PORT + ')…', '')
+    setTimeout(connect, 2000)
+  }
+  ws.onerror = function () {}
+  ws.onmessage = function (ev) {
+    var msg
+    try { msg = JSON.parse(ev.data) } catch (e) { return }
+    if (msg.type !== 'request') return
+    if (msg.action === 'import') {
+      setStatus('Mengimpor…', 'busy')
+      log('Impor ' + (msg.payload.roots || []).map(function (r) { return r.name || r.id }).join(', '))
+      prepareImages(msg.payload.images || {}).then(function (bytes) {
+        msg.payload.images = bytes.images
+        if (bytes.failed.length) msg.payload.imageFailures = bytes.failed
+        toSandbox(msg)
+      })
+    } else {
+      toSandbox(msg)
+    }
+  }
+}
+
+window.onmessage = function (ev) {
+  var msg = ev.data && ev.data.pluginMessage
+  if (!msg) return
+  if (msg.type === 'info') {
+    lastInfo = msg.info
+    document.getElementById('file').textContent = msg.info.file
+    document.getElementById('page').textContent = msg.info.page.name
+    document.getElementById('sel').textContent = msg.info.selection.length ? msg.info.selection.map(function (s) { return s.name }).join(', ') : '-'
+    send({ type: 'info', info: msg.info })
+    return
+  }
+  if (msg.type === 'progress') { setStatus('Mengimpor… ' + msg.nodes + ' node', 'busy'); send(msg); return }
+  if (msg.type === 'response') {
+    setStatus('Tersambung ke Claude', 'on')
+    if (msg.ok && msg.result && msg.result.created) log('Selesai: ' + msg.result.nodes + ' node, ' + msg.result.warnings.length + ' catatan')
+    else if (!msg.ok) log('Gagal: ' + msg.error)
+    send(msg)
+  }
+}
+
+// data URI -> Uint8Array. Figma hanya menerima PNG, JPEG, GIF: format lain dirender ulang ke PNG lewat canvas.
+function prepareImages(map) {
+  var out = {}, failed = []
+  var keys = Object.keys(map)
+  return Promise.all(keys.map(function (k) {
+    var uri = map[k]
+    var mime = (uri.match(/^data:([^;,]+)/) || [])[1] || ''
+    if (/image\/(png|jpeg|gif)/.test(mime)) { out[k] = b64ToBytes(uri.split(',')[1]); return null }
+    return rasterize(uri).then(function (b) { out[k] = b }).catch(function () { failed.push(k) })
+  })).then(function () { return { images: out, failed: failed } })
+}
+
+function b64ToBytes(b64) {
+  var bin = atob(b64), bytes = new Uint8Array(bin.length)
+  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return bytes
+}
+
+function rasterize(uri) {
+  return new Promise(function (resolve, reject) {
+    var img = new Image()
+    img.onload = function () {
+      var c = document.createElement('canvas')
+      c.width = img.naturalWidth || 512
+      c.height = img.naturalHeight || 512
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height)
+      c.toBlob(function (blob) {
+        if (!blob) return reject(new Error('toBlob'))
+        blob.arrayBuffer().then(function (buf) { resolve(new Uint8Array(buf)) })
+      }, 'image/png')
+    }
+    img.onerror = function () { reject(new Error('decode')) }
+    img.src = uri
+  })
+}
+
+toSandbox({ type: 'ui-ready' })
+connect()
+</script>
+</body>
+</html>

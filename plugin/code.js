@@ -1,0 +1,824 @@
+// BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
+// Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
+// Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
+// use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
+var PenBuilder = (function () {
+  var WEIGHT_NAMES = {
+    100: ['thin', 'hairline'],
+    200: ['extralight', 'ultralight'],
+    300: ['light'],
+    400: ['regular', 'normal', 'book', 'roman', ''],
+    500: ['medium'],
+    600: ['semibold', 'demibold'],
+    700: ['bold'],
+    800: ['extrabold', 'ultrabold'],
+    900: ['black', 'heavy'],
+  }
+  var BLEND = {
+    normal: 'NORMAL', darken: 'DARKEN', multiply: 'MULTIPLY', linearBurn: 'LINEAR_BURN', colorBurn: 'COLOR_BURN',
+    light: 'LIGHTEN', lighten: 'LIGHTEN', screen: 'SCREEN', linearDodge: 'LINEAR_DODGE', colorDodge: 'COLOR_DODGE',
+    overlay: 'OVERLAY', softLight: 'SOFT_LIGHT', hardLight: 'HARD_LIGHT', difference: 'DIFFERENCE',
+    exclusion: 'EXCLUSION', hue: 'HUE', saturation: 'SATURATION', color: 'COLOR', luminosity: 'LUMINOSITY',
+  }
+
+  function normWeight(w) {
+    if (w === undefined || w === null || w === '') return 400
+    if (typeof w === 'number') return w
+    var s = String(w).toLowerCase().replace(/[\s_-]/g, '')
+    var map = { thin: 100, hairline: 100, extralight: 200, ultralight: 200, light: 300, normal: 400, regular: 400, book: 400, medium: 500, semibold: 600, demibold: 600, bold: 700, extrabold: 800, ultrabold: 800, black: 900, heavy: 900 }
+    return map[s] || parseInt(s, 10) || 400
+  }
+
+  function normStyle(s) { return String(s).toLowerCase().replace(/[\s_-]/g, '') }
+
+  // ── Font ──────────────────────────────────────────────────────────────────
+
+  function FontBook(available, fallbackFamily) {
+    this.families = {}
+    for (var i = 0; i < available.length; i++) {
+      var f = available[i].fontName
+      if (!this.families[f.family]) this.families[f.family] = []
+      this.families[f.family].push(f.style)
+    }
+    this.fallbackFamily = fallbackFamily || 'Inter'
+    this.cache = {}
+    this.missing = {}
+  }
+  FontBook.prototype.resolve = function (family, weight, italic) {
+    var key = family + '|' + weight + '|' + (italic ? 1 : 0)
+    if (this.cache[key]) return this.cache[key]
+    var fam = family
+    var styles = this.families[fam]
+    if (!styles) {
+      var lower = String(family).toLowerCase()
+      for (var k in this.families) if (k.toLowerCase() === lower) { fam = k; styles = this.families[k]; break }
+    }
+    if (!styles) {
+      this.missing[family] = true
+      fam = this.fallbackFamily
+      styles = this.families[fam] || ['Regular']
+    }
+    var best = null
+    var bestScore = 1e9
+    for (var i = 0; i < styles.length; i++) {
+      var st = styles[i]
+      var n = normStyle(st)
+      var isItalic = /italic|oblique/.test(n)
+      var core = n.replace(/italic|oblique/g, '')
+      var w = null
+      for (var ww in WEIGHT_NAMES) if (WEIGHT_NAMES[ww].indexOf(core) >= 0) { w = +ww; break }
+      if (w === null) w = parseInt(core, 10) || 400
+      var score = Math.abs(w - weight) + (isItalic === !!italic ? 0 : 1000)
+      if (score < bestScore) { bestScore = score; best = st }
+    }
+    var res = { family: fam, style: best || styles[0] }
+    this.cache[key] = res
+    return res
+  }
+
+  // ── Warna dan paint ───────────────────────────────────────────────────────
+
+  function parseColor(str) {
+    if (typeof str !== 'string') return null
+    var s = str.trim()
+    if (s[0] !== '#') return null
+    s = s.slice(1)
+    if (s.length === 3 || s.length === 4) s = s.split('').map(function (c) { return c + c }).join('')
+    if (s.length !== 6 && s.length !== 8) return null
+    var n = function (i) { return parseInt(s.slice(i, i + 2), 16) / 255 }
+    return { r: n(0), g: n(2), b: n(4), a: s.length === 8 ? n(6) : 1 }
+  }
+
+  function asList(v) { return v === undefined || v === null ? [] : Array.isArray(v) ? v : [v] }
+
+  function mul(m, n) {
+    // m, n: [[a,c,e],[b,d,f]] (2x3 affine)
+    return [
+      [m[0][0] * n[0][0] + m[0][1] * n[1][0], m[0][0] * n[0][1] + m[0][1] * n[1][1], m[0][0] * n[0][2] + m[0][1] * n[1][2] + m[0][2]],
+      [m[1][0] * n[0][0] + m[1][1] * n[1][0], m[1][0] * n[0][1] + m[1][1] * n[1][1], m[1][0] * n[0][2] + m[1][1] * n[1][2] + m[1][2]],
+    ]
+  }
+  function inv(m) {
+    var a = m[0][0], c = m[0][1], e = m[0][2], b = m[1][0], d = m[1][1], f = m[1][2]
+    var det = a * d - b * c
+    if (Math.abs(det) < 1e-9) return [[1, 0, 0], [0, 1, 0]]
+    return [[d / det, -c / det, (c * f - d * e) / det], [-b / det, a / det, (b * e - a * f) / det]]
+  }
+
+  function gradientPaint(g) {
+    var type = g.gradientType || 'linear'
+    var cx = g.center && g.center.x !== undefined ? g.center.x : 0.5
+    var cy = g.center && g.center.y !== undefined ? g.center.y : 0.5
+    var w = g.size && g.size.width !== undefined ? g.size.width : 1
+    var h = g.size && g.size.height !== undefined ? g.size.height : 1
+    var r = ((g.rotation || 0) * Math.PI) / 180
+    var M
+    if (type === 'linear') {
+      // 0° ke atas, berlawanan jarum jam; panjang = size.height
+      var dx = -Math.sin(r) * h, dy = -Math.cos(r) * h
+      var sx = cx - dx / 2, sy = cy - dy / 2
+      var px = -dy, py = dx
+      M = [[dx, px, sx - 0.5 * px], [dy, py, sy - 0.5 * py]]
+    } else {
+      var cos = Math.cos(r), sin = Math.sin(r)
+      var ux = cos * w, uy = -sin * w
+      var vx = sin * h, vy = cos * h
+      M = [[ux, vx, cx - 0.5 * ux - 0.5 * vx], [uy, vy, cy - 0.5 * uy - 0.5 * vy]]
+    }
+    var stops = asList(g.colors).map(function (s) {
+      var c = parseColor(s.color) || { r: 0, g: 0, b: 0, a: 1 }
+      return { position: Math.max(0, Math.min(1, Number(s.position) || 0)), color: { r: c.r, g: c.g, b: c.b, a: c.a } }
+    })
+    if (stops.length === 0) stops = [{ position: 0, color: { r: 0, g: 0, b: 0, a: 1 } }, { position: 1, color: { r: 1, g: 1, b: 1, a: 1 } }]
+    if (stops.length === 1) stops.push({ position: 1, color: stops[0].color })
+    return {
+      type: type === 'radial' ? 'GRADIENT_RADIAL' : type === 'angular' ? 'GRADIENT_ANGULAR' : 'GRADIENT_LINEAR',
+      gradientTransform: inv(M),
+      gradientStops: stops,
+    }
+  }
+
+  function makePaints(fills, ctx) {
+    var out = []
+    var list = asList(fills)
+    for (var i = 0; i < list.length; i++) {
+      var f = list[i]
+      var p = null
+      try {
+        if (typeof f === 'string') {
+          var c = parseColor(f)
+          if (c) p = { type: 'SOLID', color: { r: c.r, g: c.g, b: c.b }, opacity: c.a }
+        } else if (f && typeof f === 'object') {
+          if (f.type === 'color') {
+            var c2 = parseColor(f.color)
+            if (c2) p = { type: 'SOLID', color: { r: c2.r, g: c2.g, b: c2.b }, opacity: c2.a }
+          } else if (f.type === 'gradient') {
+            p = gradientPaint(f)
+            if (f.opacity !== undefined) p.opacity = f.opacity
+          } else if (f.type === 'image') {
+            var hash = ctx.imageHash(f.url)
+            if (hash) {
+              var mode = f.mode || 'cover'
+              p = { type: 'IMAGE', imageHash: hash, scaleMode: mode === 'contain' || mode === 'fit' ? 'FIT' : mode === 'tile' ? 'TILE' : 'FILL' }
+              if (mode === 'stretch') { p.scaleMode = 'CROP'; p.imageTransform = [[1, 0, 0], [0, 1, 0]] }
+              if (f.opacity !== undefined) p.opacity = f.opacity
+            } else {
+              ctx.warn('Gambar tidak tersedia: ' + f.url)
+              p = { type: 'SOLID', color: { r: 0.85, g: 0.85, b: 0.85 } }
+            }
+          } else if (f.type === 'mesh_gradient') {
+            var c3 = parseColor(asList(f.colors)[0])
+            if (c3) p = { type: 'SOLID', color: { r: c3.r, g: c3.g, b: c3.b }, opacity: c3.a }
+            ctx.count('mesh gradient jadi warna solid')
+          } else if (f.type === 'shader') {
+            ctx.count('shader fill dilewati')
+          }
+          if (p) {
+            if (f.enabled === false) p.visible = false
+            if (f.blendMode && BLEND[f.blendMode]) p.blendMode = BLEND[f.blendMode]
+          }
+        }
+      } catch (e) {
+        ctx.warn('Fill gagal: ' + e.message)
+      }
+      if (p) out.push(p)
+    }
+    return out
+  }
+
+  // ── Ukuran ────────────────────────────────────────────────────────────────
+
+  function parseSize(v) {
+    if (v === undefined || v === null) return null
+    if (typeof v === 'number') return { kind: 'fixed', value: v }
+    var s = String(v)
+    var m = s.match(/^(fill_container|fit_content)(?:\(([-\d.]+)\))?$/)
+    if (m) return { kind: m[1] === 'fill_container' ? 'fill' : 'fit', fallback: m[2] !== undefined ? parseFloat(m[2]) : null }
+    var n = parseFloat(s)
+    return isNaN(n) ? null : { kind: 'fixed', value: n }
+  }
+
+  function hasLayout(pn) {
+    if (pn.type !== 'frame') return false
+    var l = pn.layout === undefined ? 'horizontal' : pn.layout
+    return l === 'horizontal' || l === 'vertical'
+  }
+
+  function alignMain(v) {
+    v = String(v || 'start').replace(/^flex[_-]/, '').replace('-', '_')
+    if (v === 'center') return 'CENTER'
+    if (v === 'end') return 'MAX'
+    if (v === 'space_between' || v === 'space_around') return 'SPACE_BETWEEN'
+    return 'MIN'
+  }
+  function alignCross(v) {
+    v = String(v || 'start').replace(/^flex[_-]/, '')
+    if (v === 'center') return 'CENTER'
+    if (v === 'end') return 'MAX'
+    return 'MIN'
+  }
+
+  function padding(p) {
+    if (p === undefined || p === null) return [0, 0, 0, 0]
+    if (typeof p === 'number') return [p, p, p, p]
+    if (Array.isArray(p)) {
+      if (p.length === 2) return [p[0], p[1], p[0], p[1]]
+      if (p.length === 4) return p
+      if (p.length === 1) return [p[0], p[0], p[0], p[0]]
+    }
+    return [0, 0, 0, 0]
+  }
+
+  // ── Stroke, efek, sudut ───────────────────────────────────────────────────
+
+  function applyStroke(node, pn, ctx) {
+    if (!('strokes' in node)) return
+    var strokeFill = pn.stroke
+    var width = pn.strokeWidth
+    var align = pn.strokeAlignment
+    // Format lama: stroke = { fill|color, thickness|width, align|position }
+    if (strokeFill && typeof strokeFill === 'object' && !Array.isArray(strokeFill) && !strokeFill.type) {
+      width = width !== undefined ? width : strokeFill.thickness !== undefined ? strokeFill.thickness : strokeFill.width
+      align = align || strokeFill.align || strokeFill.position
+      strokeFill = strokeFill.fill !== undefined ? strokeFill.fill : strokeFill.color
+    }
+    var paints = makePaints(strokeFill, ctx)
+    if (!paints.length) { node.strokes = []; return }
+    node.strokes = paints
+    if (typeof width === 'object' && width !== null) {
+      if ('strokeTopWeight' in node) {
+        node.strokeTopWeight = width.top || 0
+        node.strokeRightWeight = width.right || 0
+        node.strokeBottomWeight = width.bottom || 0
+        node.strokeLeftWeight = width.left || 0
+      } else {
+        node.strokeWeight = Math.max(width.top || 0, width.right || 0, width.bottom || 0, width.left || 0)
+      }
+    } else {
+      node.strokeWeight = width === undefined ? 1 : Number(width) || 0
+    }
+    var a = String(align || 'center').toLowerCase()
+    node.strokeAlign = a === 'inner' || a === 'inside' ? 'INSIDE' : a === 'outer' || a === 'outside' ? 'OUTSIDE' : 'CENTER'
+    if (pn.strokeLinecap && 'strokeCap' in node) node.strokeCap = { butt: 'NONE', round: 'ROUND', square: 'SQUARE' }[pn.strokeLinecap] || 'NONE'
+    if (pn.strokeLinejoin && 'strokeJoin' in node) node.strokeJoin = { miter: 'MITER', bevel: 'BEVEL', round: 'ROUND' }[pn.strokeLinejoin] || 'MITER'
+    var dash = pn.dashPattern || (pn.stroke && pn.stroke.dashPattern)
+    if (Array.isArray(dash) && 'dashPattern' in node) node.dashPattern = dash
+  }
+
+  function applyEffects(node, pn, ctx) {
+    var list = asList(pn.effect !== undefined ? pn.effect : pn.effects)
+    if (!list.length || !('effects' in node)) return
+    var out = []
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i]
+      if (!e || typeof e !== 'object') continue
+      var visible = e.enabled !== false
+      if (e.type === 'blur') out.push({ type: 'LAYER_BLUR', radius: Number(e.radius) || 0, visible: visible })
+      else if (e.type === 'background_blur' || e.type === 'background-blur') out.push({ type: 'BACKGROUND_BLUR', radius: Number(e.radius) || 0, visible: visible })
+      else if (e.type === 'shadow' || e.type === 'inner-shadow') {
+        var c = parseColor(e.color) || { r: 0, g: 0, b: 0, a: 0.25 }
+        var inner = e.shadowType === 'inner' || e.type === 'inner-shadow'
+        var off = e.offset || { x: e.x || 0, y: e.y || 0 }
+        var eff = {
+          type: inner ? 'INNER_SHADOW' : 'DROP_SHADOW',
+          color: { r: c.r, g: c.g, b: c.b, a: e.opacity !== undefined ? c.a * e.opacity : c.a },
+          offset: { x: Number(off.x) || 0, y: Number(off.y) || 0 },
+          radius: Number(e.blur) || 0,
+          spread: Number(e.spread) || 0,
+          visible: visible,
+          blendMode: (e.blendMode && BLEND[e.blendMode]) || 'NORMAL',
+        }
+        if (!inner) eff.showShadowBehindNode = false
+        out.push(eff)
+      } else if (e.type === 'shader') ctx.count('shader effect dilewati')
+    }
+    node.effects = out
+  }
+
+  function applyCorner(node, pn) {
+    var r = pn.cornerRadius
+    if (r === undefined || r === null) return
+    if (Array.isArray(r) && 'topLeftRadius' in node) {
+      node.topLeftRadius = Number(r[0]) || 0
+      node.topRightRadius = Number(r[1]) || 0
+      node.bottomRightRadius = Number(r[2]) || 0
+      node.bottomLeftRadius = Number(r[3]) || 0
+    } else if ('cornerRadius' in node) {
+      node.cornerRadius = Number(Array.isArray(r) ? r[0] : r) || 0
+    }
+  }
+
+  // ── Pembuatan node ────────────────────────────────────────────────────────
+
+  function Ctx(payload, opts) {
+    this.payload = payload
+    this.opts = opts || {}
+    this.warnings = []
+    this.counts = {}
+    this.hashes = {}
+    this.made = 0
+    this.fontBook = null
+    this.onProgress = (opts && opts.onProgress) || function () {}
+  }
+  Ctx.prototype.warn = function (m) { if (this.warnings.length < 200) this.warnings.push(m) }
+  Ctx.prototype.count = function (m) { this.counts[m] = (this.counts[m] || 0) + 1 }
+  Ctx.prototype.imageHash = function (url) {
+    if (this.hashes[url] !== undefined) return this.hashes[url]
+    var bytes = this.payload.images && this.payload.images[url]
+    var hash = null
+    if (bytes) {
+      try { hash = figma.createImage(bytes).hash } catch (e) { this.warn('createImage gagal (' + url + '): ' + e.message) }
+    }
+    this.hashes[url] = hash
+    return hash
+  }
+
+  function sizeOf(pn, axis) { return parseSize(axis === 'w' ? pn.width : pn.height) }
+
+  // Ukuran awal (angka) untuk resize sebelum mode sizing dipasang
+  function initialDim(s, fallback) {
+    if (!s) return fallback
+    if (s.kind === 'fixed') return s.value
+    if (s.fallback !== null && s.fallback !== undefined) return s.fallback
+    return fallback
+  }
+
+  async function createNode(pn, parent, parentAuto, ctx) {
+    var node = null
+    var t = pn.type
+    if (t === 'frame') node = figma.createFrame()
+    else if (t === 'rectangle') node = figma.createRectangle()
+    else if (t === 'ellipse') node = figma.createEllipse()
+    else if (t === 'polygon') node = figma.createPolygon()
+    else if (t === 'line') node = figma.createLine()
+    else if (t === 'text') node = figma.createText()
+    else if (t === 'path') node = createPath(pn, ctx)
+    else if (t === 'icon') node = createIcon(pn, ctx)
+    else if (t === 'group') return createGroup(pn, parent, parentAuto, ctx)
+    else {
+      ctx.count('tipe "' + t + '" dilewati')
+      return null
+    }
+    if (!node) return null
+    parent.appendChild(node)
+    ctx.made++
+    if (ctx.made % 250 === 0) { ctx.onProgress(ctx.made); await new Promise(function (r) { setTimeout(r, 0) }) }
+
+    var absolute = parentAuto && pn.layoutPosition === 'absolute'
+    if (absolute) node.layoutPositioning = 'ABSOLUTE'
+    var inFlow = parentAuto && !absolute
+
+    if (pn.name) node.name = String(pn.name)
+    else if (t !== 'text') node.name = t === 'icon' ? String(pn.icon || 'Icon') : t.charAt(0).toUpperCase() + t.slice(1)
+
+    var w = sizeOf(pn, 'w'), h = sizeOf(pn, 'h')
+
+    if (t === 'text') {
+      await buildText(node, pn, ctx)
+    } else if (t === 'icon' || t === 'path') {
+      // fill dan ukuran sudah dipasang saat dibuat
+    } else {
+      node.fills = makePaints(pn.fill, ctx)
+      if (t === 'ellipse') applyArc(node, pn)
+      if (t === 'polygon' && pn.polygonCount !== undefined) node.pointCount = Math.max(3, Number(pn.polygonCount) || 3)
+    }
+    if (t !== 'icon') applyStroke(node, pn, ctx)
+    applyEffects(node, pn, ctx)
+    applyCorner(node, pn)
+    if (pn.opacity !== undefined && 'opacity' in node) node.opacity = Math.max(0, Math.min(1, Number(pn.opacity)))
+    if (pn.flipX || pn.flipY) ctx.count('flip diabaikan')
+
+    if (t === 'frame') {
+      node.clipsContent = pn.clip === true
+      var auto = hasLayout(pn)
+      if (auto) {
+        node.layoutMode = pn.layout === 'vertical' ? 'VERTICAL' : 'HORIZONTAL'
+        node.itemSpacing = Number(pn.gap) || 0
+        var pd = padding(pn.padding)
+        node.paddingTop = Number(pd[0]) || 0
+        node.paddingRight = Number(pd[1]) || 0
+        node.paddingBottom = Number(pd[2]) || 0
+        node.paddingLeft = Number(pd[3]) || 0
+        node.primaryAxisAlignItems = alignMain(pn.justifyContent)
+        node.counterAxisAlignItems = alignCross(pn.alignItems)
+        node.strokesIncludedInLayout = pn.layoutIncludeStroke === true
+        if (pn.wrap) node.layoutWrap = 'WRAP'
+      }
+      // Ukuran sementara dulu supaya anak fill_container punya ruang
+      node.resize(Math.max(0.01, initialDim(w, 100)), Math.max(0.01, initialDim(h, 100)))
+      var kids = pn.children || []
+      for (var i = 0; i < kids.length; i++) {
+        try {
+          await createNode(kids[i], node, auto, ctx)
+        } catch (e) {
+          ctx.warn('Node ' + (kids[i] && kids[i].id) + ' gagal: ' + e.message)
+        }
+      }
+      applyFrameSizing(node, pn, w, h, auto, inFlow, ctx)
+    } else if (t !== 'text' && t !== 'icon' && t !== 'path') {
+      var fw = initialDim(w, 0), fh = initialDim(h, 0)
+      if (t === 'line') node.resize(Math.max(0.01, fw), 0)
+      else node.resize(Math.max(0.01, fw), Math.max(0.01, fh))
+      if (inFlow) applyFlowSizing(node, w, h)
+    } else if (t !== 'text') {
+      if (inFlow) applyFlowSizing(node, w, h)
+    }
+
+    if (!inFlow) {
+      node.x = Number(pn.x) || 0
+      node.y = Number(pn.y) || 0
+    }
+    if (pn.rotation) node.rotation = Number(pn.rotation) || 0
+    if (pn.layoutPosition !== 'absolute' && parentAuto && pn.alignSelf === 'stretch' && 'layoutAlign' in node) node.layoutAlign = 'STRETCH'
+    return node
+  }
+
+  function applyFlowSizing(node, w, h) {
+    if (w && w.kind === 'fill') node.layoutSizingHorizontal = 'FILL'
+    if (h && h.kind === 'fill') node.layoutSizingVertical = 'FILL'
+  }
+
+  function applyFrameSizing(node, pn, w, h, auto, inFlow, ctx) {
+    // Default pen untuk frame: fit_content
+    var ws = w || { kind: 'fit', fallback: null }
+    var hs = h || { kind: 'fit', fallback: null }
+    if (!auto) {
+      // Frame tanpa layout tidak bisa HUG di Figma: hitung kotak anak
+      var bw = null, bh = null
+      if (ws.kind === 'fit' || hs.kind === 'fit') {
+        var maxR = 0, maxB = 0
+        for (var i = 0; i < node.children.length; i++) {
+          var c = node.children[i]
+          maxR = Math.max(maxR, c.x + c.width)
+          maxB = Math.max(maxB, c.y + c.height)
+        }
+        if (node.children.length) { bw = maxR; bh = maxB }
+      }
+      var nw = ws.kind === 'fixed' ? ws.value : ws.kind === 'fit' ? (bw !== null ? bw : initialDim(ws, node.width)) : initialDim(ws, node.width)
+      var nh = hs.kind === 'fixed' ? hs.value : hs.kind === 'fit' ? (bh !== null ? bh : initialDim(hs, node.height)) : initialDim(hs, node.height)
+      node.resize(Math.max(0.01, nw), Math.max(0.01, nh))
+      if (inFlow) applyFlowSizing(node, ws, hs)
+      return
+    }
+    var setAxis = function (s, prop) {
+      if (s.kind === 'fixed') node[prop] = 'FIXED'
+      else if (s.kind === 'fit') node[prop] = 'HUG'
+      else if (s.kind === 'fill') node[prop] = inFlow ? 'FILL' : (s.fallback !== null ? 'FIXED' : 'HUG')
+    }
+    setAxis(ws, 'layoutSizingHorizontal')
+    setAxis(hs, 'layoutSizingVertical')
+  }
+
+  function applyArc(node, pn) {
+    var start = Number(pn.startAngle !== undefined ? pn.startAngle : pn.arcStart) || 0
+    var sweep = pn.sweepAngle !== undefined ? Number(pn.sweepAngle) : pn.arcEnd !== undefined ? Number(pn.arcEnd) - start : 360
+    var inner = Number(pn.innerRadius) || 0
+    if (Math.abs(sweep) >= 360 && !inner) return
+    // pen: derajat berlawanan jarum jam dari kanan; Figma: radian searah jarum jam (sumbu y ke bawah)
+    var a0 = start, a1 = start + sweep
+    var lo = Math.min(a0, a1), hi = Math.max(a0, a1)
+    node.arcData = { startingAngle: (-hi * Math.PI) / 180, endingAngle: (-lo * Math.PI) / 180, innerRadius: Math.max(0, Math.min(1, inner)) }
+  }
+
+  // ── Teks ──────────────────────────────────────────────────────────────────
+
+  async function buildText(node, pn, ctx) {
+    var font = ctx.fontBook.resolve(pn.fontFamily || 'Inter', normWeight(pn.fontWeight), pn.fontStyle === 'italic')
+    node.fontName = font
+    node.characters = pn.content === undefined || pn.content === null ? '' : String(pn.content)
+    if (pn.fontSize !== undefined) node.fontSize = Math.max(1, Number(pn.fontSize) || 12)
+    node.fills = makePaints(pn.fill !== undefined ? pn.fill : '#000000', ctx)
+    if (pn.letterSpacing !== undefined) node.letterSpacing = { unit: 'PIXELS', value: Number(pn.letterSpacing) || 0 }
+    if (pn.lineHeight !== undefined) node.lineHeight = { unit: 'PERCENT', value: (Number(pn.lineHeight) || 1) * 100 }
+    var ta = pn.textAlign
+    if (ta) node.textAlignHorizontal = ta === 'center' ? 'CENTER' : ta === 'right' ? 'RIGHT' : ta === 'justify' ? 'JUSTIFIED' : 'LEFT'
+    var tv = pn.textAlignVertical
+    if (tv) node.textAlignVertical = tv === 'middle' ? 'CENTER' : tv === 'bottom' ? 'BOTTOM' : 'TOP'
+    if (pn.underline || pn.textDecoration === 'underline') node.textDecoration = 'UNDERLINE'
+    else if (pn.strikethrough || pn.textDecoration === 'line-through') node.textDecoration = 'STRIKETHROUGH'
+    if (pn.textTransform === 'uppercase') node.textCase = 'UPPER'
+    else if (pn.textTransform === 'lowercase') node.textCase = 'LOWER'
+    else if (pn.textTransform === 'capitalize') node.textCase = 'TITLE'
+
+    var parentAuto = node.parent && 'layoutMode' in node.parent && node.parent.layoutMode !== 'NONE'
+    var inFlow = parentAuto && pn.layoutPosition !== 'absolute'
+    var growth = pn.textGrowth || 'auto'
+    var w = parseSize(pn.width), h = parseSize(pn.height)
+    if (growth === 'auto') {
+      node.textAutoResize = 'WIDTH_AND_HEIGHT'
+      return
+    }
+    var fw = initialDim(w, node.width)
+    var fh = initialDim(h, node.height)
+    node.resize(Math.max(1, fw), Math.max(1, fh))
+    if (growth === 'fixed-width') node.textAutoResize = 'HEIGHT'
+    else node.textAutoResize = 'NONE'
+    if (inFlow && w && w.kind === 'fill') {
+      node.layoutSizingHorizontal = 'FILL'
+      if (growth === 'fixed-width') node.textAutoResize = 'HEIGHT'
+    }
+    if (inFlow && h && h.kind === 'fill' && growth !== 'fixed-width') node.layoutSizingVertical = 'FILL'
+  }
+
+  // ── Path dan ikon ─────────────────────────────────────────────────────────
+
+  function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') }
+
+  function createPath(pn, ctx) {
+    var d = pn.geometry || pn.d
+    if (!d) { ctx.count('path tanpa geometry'); return null }
+    var w = initialDim(parseSize(pn.width), 0)
+    var h = initialDim(parseSize(pn.height), 0)
+    var rule = pn.fillRule || pn.windingRule || 'nonzero'
+    var svg, frame, vec
+    if (Array.isArray(pn.viewBox) && pn.viewBox.length === 4) {
+      svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + (w || pn.viewBox[2]) + '" height="' + (h || pn.viewBox[3]) +
+        '" viewBox="' + pn.viewBox.join(' ') + '" preserveAspectRatio="none"><path d="' + escAttr(d) + '" fill-rule="' + rule + '" fill="#000"/></svg>'
+      frame = figma.createNodeFromSvg(svg)
+      frame.fills = []
+      frame.clipsContent = false
+      for (var i = 0; i < frame.children.length; i++) paintVector(frame.children[i], pn, ctx)
+      return frame
+    }
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="100000"><path d="' + escAttr(d) + '" fill-rule="' + rule + '" fill="#000"/></svg>'
+    frame = figma.createNodeFromSvg(svg)
+    vec = frame.children[0]
+    if (!vec) { frame.remove(); ctx.count('path kosong'); return null }
+    figma.currentPage.appendChild(vec)
+    frame.remove()
+    if (w > 0 && h > 0) vec.resize(Math.max(0.01, w), Math.max(0.01, h))
+    vec.fills = makePaints(pn.fill, ctx)
+    return vec
+  }
+
+  function paintVector(v, pn, ctx) {
+    if ('fills' in v) v.fills = makePaints(pn.fill, ctx)
+  }
+
+  function iconColorPaints(pn, ctx) {
+    var p = makePaints(pn.fill !== undefined ? pn.fill : '#000000', ctx)
+    return p.length ? p : [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }]
+  }
+
+  function recolor(node, paints) {
+    if ('fills' in node && node.type !== 'FRAME' && node.type !== 'GROUP') {
+      var hasFill = Array.isArray(node.fills) && node.fills.some(function (f) { return f.visible !== false })
+      if (hasFill) node.fills = paints
+    }
+    if ('strokes' in node && node.type !== 'FRAME') {
+      var hasStroke = Array.isArray(node.strokes) && node.strokes.length > 0
+      if (hasStroke) node.strokes = paints
+    }
+    if ('children' in node) for (var i = 0; i < node.children.length; i++) recolor(node.children[i], paints)
+  }
+
+  function createIcon(pn, ctx) {
+    var w = initialDim(parseSize(pn.width), 24)
+    var h = initialDim(parseSize(pn.height), w)
+    var svg = pn.iconKey && ctx.payload.icons ? ctx.payload.icons[pn.iconKey] : null
+    if (!svg) {
+      ctx.warn('Ikon tidak ditemukan: ' + (pn.library || '?') + ' / ' + (pn.icon || '?'))
+      var ph = figma.createFrame()
+      ph.resize(Math.max(0.01, w), Math.max(0.01, h))
+      ph.fills = [{ type: 'SOLID', color: { r: 1, g: 0, b: 1 }, opacity: 0.2 }]
+      return ph
+    }
+    svg = svg.replace(/currentColor/g, '#000000')
+    if (!/<svg[^>]*\sfill=/.test(svg)) svg = svg.replace('<svg', '<svg fill="#000000"')
+    var frame = figma.createNodeFromSvg(svg)
+    var s = Math.min(w / frame.width, h / frame.height)
+    if (isFinite(s) && s > 0 && Math.abs(s - 1) > 1e-6) frame.rescale(s)
+    if (Math.abs(frame.width - w) > 0.01 || Math.abs(frame.height - h) > 0.01) {
+      var dx = (w - frame.width) / 2, dy = (h - frame.height) / 2
+      for (var i = 0; i < frame.children.length; i++) { frame.children[i].x += dx; frame.children[i].y += dy }
+      frame.resizeWithoutConstraints(Math.max(0.01, w), Math.max(0.01, h))
+    }
+    frame.fills = []
+    frame.clipsContent = false
+    recolor(frame, iconColorPaints(pn, ctx))
+    return frame
+  }
+
+  // ── Group ─────────────────────────────────────────────────────────────────
+
+  async function createGroup(pn, parent, parentAuto, ctx) {
+    var kids = pn.children || []
+    if (!kids.length) { ctx.count('group kosong dilewati'); return null }
+    var temp = figma.createFrame()
+    temp.fills = []
+    temp.clipsContent = false
+    figma.currentPage.appendChild(temp)
+    var made = []
+    for (var i = 0; i < kids.length; i++) {
+      try {
+        var n = await createNode(kids[i], temp, false, ctx)
+        if (n) made.push(n)
+      } catch (e) {
+        ctx.warn('Node ' + (kids[i] && kids[i].id) + ' gagal: ' + e.message)
+      }
+    }
+    if (!made.length) { temp.remove(); return null }
+    var g = figma.group(made, temp)
+    parent.appendChild(g)
+    temp.remove()
+    g.name = pn.name ? String(pn.name) : 'Group'
+    var absolute = parentAuto && pn.layoutPosition === 'absolute'
+    if (absolute) g.layoutPositioning = 'ABSOLUTE'
+    if (!parentAuto || absolute) {
+      // anak group diposisikan relatif terhadap group
+      var ox = Number(pn.x) || 0, oy = Number(pn.y) || 0
+      g.x = g.x + ox
+      g.y = g.y + oy
+    }
+    applyEffects(g, pn, ctx)
+    if (pn.opacity !== undefined) g.opacity = Number(pn.opacity)
+    if (pn.rotation) g.rotation = Number(pn.rotation) || 0
+    return g
+  }
+
+  // ── Penempatan dan API utama ──────────────────────────────────────────────
+
+  function collectFonts(nodes, out) {
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i]
+      if (n.type === 'text') out.push({ family: n.fontFamily || 'Inter', weight: normWeight(n.fontWeight), italic: n.fontStyle === 'italic' })
+      if (n.children) collectFonts(n.children, out)
+    }
+  }
+
+  function contentBounds(page) {
+    var maxR = null, minY = null
+    for (var i = 0; i < page.children.length; i++) {
+      var c = page.children[i]
+      if (!('x' in c)) continue
+      maxR = maxR === null ? c.x + c.width : Math.max(maxR, c.x + c.width)
+      minY = minY === null ? c.y : Math.min(minY, c.y)
+    }
+    return { right: maxR, top: minY }
+  }
+
+  async function buildRoot(root, container, ctx, asSection) {
+    if (asSection) {
+      var sec = figma.createSection()
+      container.appendChild(sec)
+      sec.name = root.name ? String(root.name) : 'Section'
+      var w = initialDim(parseSize(root.width), 100), h = initialDim(parseSize(root.height), 100)
+      sec.resizeWithoutConstraints(Math.max(1, w), Math.max(1, h))
+      var paints = makePaints(root.fill, ctx)
+      sec.fills = paints
+      var kids = root.children || []
+      for (var i = 0; i < kids.length; i++) {
+        try { await createNode(kids[i], sec, false, ctx) } catch (e) { ctx.warn('Node ' + (kids[i] && kids[i].id) + ' gagal: ' + e.message) }
+      }
+      return sec
+    }
+    var node = await createNode(root, container, false, ctx)
+    return node
+  }
+
+  /**
+   * payload: { roots, icons: {key: svg}, images: {url: Uint8Array} }
+   * opts: { mode: 'new'|'replace', replaceNodeId, pageId, asSection: 'auto'|true|false, gap, keepName, fallbackFamily, onProgress }
+   */
+  async function build(payload, opts) {
+    opts = opts || {}
+    var ctx = new Ctx(payload, opts)
+    var roots = payload.roots || []
+    if (!roots.length) throw new Error('Tidak ada node untuk diimpor.')
+
+    var page = figma.currentPage
+    if (opts.pageId) {
+      var p = await figma.getNodeByIdAsync(opts.pageId)
+      if (!p || p.type !== 'PAGE') throw new Error('Page ' + opts.pageId + ' tidak ditemukan.')
+      page = p
+      await figma.setCurrentPageAsync(page)
+    }
+
+    // Font: muat semua sekali di awal
+    var available = await figma.listAvailableFontsAsync()
+    ctx.fontBook = new FontBook(available, opts.fallbackFamily)
+    var req = []
+    collectFonts(roots, req)
+    var toLoad = {}
+    for (var i = 0; i < req.length; i++) {
+      var f = ctx.fontBook.resolve(req[i].family, req[i].weight, req[i].italic)
+      toLoad[f.family + '|' + f.style] = f
+    }
+    for (var k in toLoad) {
+      try { await figma.loadFontAsync(toLoad[k]) } catch (e) { ctx.warn('Font gagal dimuat: ' + k) }
+    }
+
+    var gap = opts.gap !== undefined ? opts.gap : 600
+    var created = []
+    var old = null
+    if (opts.mode === 'replace') {
+      if (roots.length !== 1) throw new Error('Mode replace hanya untuk satu node.')
+      old = await figma.getNodeByIdAsync(opts.replaceNodeId)
+      if (!old || !old.parent) throw new Error('Node yang mau diganti (' + opts.replaceNodeId + ') tidak ditemukan.')
+    }
+
+    var bounds = contentBounds(page)
+    var cursorX = bounds.right === null ? 0 : bounds.right + gap
+    var top = bounds.top === null ? 0 : bounds.top
+
+    for (var r = 0; r < roots.length; r++) {
+      var root = roots[r]
+      var asSection = opts.asSection === true || (opts.asSection !== false && (old ? old.type === 'SECTION' : root.type === 'frame' && root.layout === 'none' && (root.children || []).length > 0))
+      var container = old ? old.parent : page
+      var made
+      try {
+        made = await buildRoot(root, container, ctx, asSection)
+      } catch (e) {
+        throw new Error('Impor "' + (root.name || root.id) + '" gagal: ' + e.message)
+      }
+      if (!made) continue
+      if (old) {
+        var idx = old.parent.children.indexOf(old)
+        old.parent.insertChild(idx, made)
+        made.x = old.x
+        made.y = old.y
+        if (opts.keepName !== false) made.name = old.name
+        old.remove()
+      } else {
+        made.x = cursorX
+        made.y = top
+        cursorX += made.width + gap
+      }
+      created.push({ id: made.id, name: made.name, type: made.type, width: made.width, height: made.height })
+    }
+
+    var missingFonts = Object.keys(ctx.fontBook.missing)
+    if (missingFonts.length) ctx.warn('Font tidak terpasang, diganti ' + ctx.fontBook.fallbackFamily + ': ' + missingFonts.join(', '))
+    for (var c in ctx.counts) ctx.warn(ctx.counts[c] + 'x ' + c)
+    return { created: created, nodes: ctx.made, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+  }
+
+  return { build: build, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
+})()
+
+// Sisi sandbox plugin: menerima perintah dari UI (yang tersambung ke server MCP lewat websocket)
+// lalu menjalankan PenBuilder. Digabung dengan builder.js oleh build.mjs menjadi code.js.
+figma.showUI(__html__, { width: 340, height: 260, themeColors: true, title: 'Pen to Figma' })
+
+function info() {
+  var sel = figma.currentPage.selection.map(function (n) { return { id: n.id, name: n.name, type: n.type } })
+  return {
+    file: figma.root.name,
+    page: { id: figma.currentPage.id, name: figma.currentPage.name },
+    pages: figma.root.children.map(function (p) { return { id: p.id, name: p.name } }),
+    selection: sel,
+  }
+}
+
+function post(msg) { figma.ui.postMessage(msg) }
+
+figma.on('selectionchange', function () { post({ type: 'info', info: info() }) })
+figma.on('currentpagechange', function () { post({ type: 'info', info: info() }) })
+
+var queue = Promise.resolve()
+
+figma.ui.onmessage = function (msg) {
+  if (!msg || !msg.type) return
+  if (msg.type === 'ui-ready') { post({ type: 'info', info: info() }); return }
+  if (msg.type === 'request') {
+    queue = queue.then(function () { return handle(msg) })
+  }
+}
+
+async function handle(msg) {
+  var id = msg.id
+  try {
+    var result
+    if (msg.action === 'status') {
+      result = info()
+    } else if (msg.action === 'import') {
+      var opts = msg.opts || {}
+      if (opts.replaceSelection) {
+        var sel = figma.currentPage.selection
+        if (sel.length !== 1) throw new Error('Pilih tepat satu node di Figma untuk diganti (sekarang ' + sel.length + ').')
+        opts.mode = 'replace'
+        opts.replaceNodeId = sel[0].id
+      }
+      opts.onProgress = function (n) { post({ type: 'progress', id: id, nodes: n }) }
+      result = await PenBuilder.build(msg.payload, opts)
+      if (result.created.length) {
+        var nodes = []
+        for (var i = 0; i < result.created.length; i++) {
+          var n = await figma.getNodeByIdAsync(result.created[i].id)
+          if (n) nodes.push(n)
+        }
+        if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes)
+      }
+    } else if (msg.action === 'focus') {
+      var node = await figma.getNodeByIdAsync(msg.nodeId)
+      if (!node) throw new Error('Node ' + msg.nodeId + ' tidak ditemukan.')
+      figma.viewport.scrollAndZoomIntoView([node])
+      result = { id: node.id, name: node.name }
+    } else {
+      throw new Error('Aksi tidak dikenal: ' + msg.action)
+    }
+    post({ type: 'response', id: id, ok: true, result: result })
+  } catch (e) {
+    post({ type: 'response', id: id, ok: false, error: e && e.message ? e.message : String(e) })
+  }
+}

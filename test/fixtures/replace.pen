@@ -1,0 +1,28 @@
+{
+  "version": "2.21",
+  "children": [
+    {
+      "id": "ROOT1", "type": "frame", "name": "Template - Demo", "layout": "none", "x": 0, "y": 0,
+      "width": 1200, "height": 800, "fill": "#EEF2F7",
+      "children": [
+        { "id": "T1", "type": "text", "content": "Demo replaced", "x": 40, "y": 40, "fontSize": 32, "fontWeight": "bold", "fill": "#0B1F33" },
+        { "id": "G1", "type": "group", "name": "Badge group", "x": 40, "y": 120, "children": [
+          { "id": "G1a", "type": "rectangle", "x": 0, "y": 0, "width": 120, "height": 40, "cornerRadius": 20, "fill": "#14AE5C" },
+          { "id": "G1b", "type": "text", "content": "NEW", "x": 40, "y": 10, "fontSize": 16, "fontWeight": "700", "fill": "#FFFFFF" }
+        ] },
+        { "id": "F1", "type": "frame", "name": "Free frame (fit)", "layout": "none", "x": 40, "y": 200, "fill": "#FFFFFF",
+          "stroke": "#D8D6CF", "strokeWidth": { "bottom": 4 },
+          "children": [
+            { "id": "F1a", "type": "polygon", "polygonCount": 6, "x": 10, "y": 10, "width": 60, "height": 60, "fill": "#FFA629" },
+            { "id": "F1b", "type": "text", "content": "Centered fixed text that wraps across lines", "textGrowth": "fixed-width", "width": 160, "textAlign": "center", "x": 90, "y": 10, "fontSize": 14, "letterSpacing": 0.6, "fill": "#5F6368" }
+          ] },
+        { "id": "ROW", "type": "frame", "name": "Row space-between", "x": 40, "y": 320, "width": 500, "justifyContent": "space_between", "alignItems": "center", "padding": [12, 16], "fill": "#FFFFFF", "cornerRadius": 12,
+          "children": [
+            { "id": "R1", "type": "text", "content": "Left" },
+            { "id": "R2", "type": "ellipse", "width": 24, "height": 24, "fill": "#7B61FF", "sweepAngle": 270, "innerRadius": 0.5 },
+            { "id": "R3", "type": "text", "content": "Right", "underline": true }
+          ] }
+      ]
+    }
+  ]
+}

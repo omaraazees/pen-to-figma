@@ -1,0 +1,36 @@
+{
+  "version": "2.21",
+  // komentar JSON yang diizinkan pen.dev
+  "imports": { "H": "./Libraries/Demo.lib.pen" },
+  "variables": { "space/lg": { "type": "number", "value": 24 } },
+  "children": [
+    {
+      "id": "ROOT1", "type": "frame", "name": "Template - Demo", "layout": "none", "x": 5000, "y": 200,
+      "width": 1200, "height": 800, "fill": "#F6F4EF",
+      "children": [
+        { "id": "T1", "type": "text", "name": "Title", "content": "Demo 1440", "x": 40, "y": 40, "fontFamily": "Inter Tight", "fontSize": 32, "fontWeight": "semibold", "fill": "#111111" },
+        {
+          "id": "SCR", "type": "frame", "name": "Demo - Desktop", "x": 40, "y": 120, "width": 600, "height": "fit_content(400)",
+          "layout": "vertical", "gap": "$space/lg", "padding": 24, "fill": "#FFFFFF", "clip": true,
+          "children": [
+            { "id": "I1", "type": "ref", "ref": "H:card", "width": "fill_container",
+              "descendants": {
+                "H:title": { "content": "Hello Matilda" },
+                "H:body": { "children": [ { "id": "P1", "type": "text", "content": "Body text wraps here", "textGrowth": "fixed-width", "width": "fill_container", "fontSize": 14, "lineHeight": 1.5, "fill": "#5F6368" } ] },
+                "H:cta/H:lbl": { "content": "Read more" },
+                "H:cta/H:ico": { "id": "R1", "type": "icon", "library": "phosphor", "icon": "seal-check-fill", "width": 16, "height": 16, "fill": "#FFFFFF" }
+              }
+            },
+            { "id": "I2", "type": "ref", "ref": "H:btn", "theme": { "mode": "dark" } },
+            { "id": "HID", "type": "rectangle", "width": 10, "height": 10, "enabled": false },
+            { "id": "IMG", "type": "rectangle", "width": 200, "height": 120, "cornerRadius": [8, 8, 0, 0], "fill": { "type": "image", "url": "./demo-assets/photo.png", "mode": "cover" } },
+            { "id": "ABS", "type": "ellipse", "layoutPosition": "absolute", "x": 540, "y": 10, "width": 40, "height": 40, "fill": { "type": "gradient", "gradientType": "linear", "rotation": 90, "colors": [ { "color": "#FF0000", "position": 0 }, { "color": "#0000FF", "position": 1 } ] }, "effect": [ { "type": "shadow", "offset": { "x": 0, "y": 4 }, "blur": 12, "color": "#00000040" } ] },
+            { "id": "PATH", "type": "path", "geometry": "M0 0 L20 0 L10 18 Z", "width": 30, "height": 27, "fill": "#E91E63" },
+            { "id": "MISS", "type": "ref", "ref": "nope" }
+          ]
+        },
+        { "id": "NOTE", "type": "note", "content": "catatan", "x": 0, "y": 0 }
+      ]
+    }
+  ]
+}

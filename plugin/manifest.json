@@ -1,0 +1,14 @@
+{
+  "name": "Pen to Figma",
+  "id": "pen-to-figma-local",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "devAllowedDomains": ["http://localhost:3056", "ws://localhost:3056"],
+    "reasoning": "Tersambung ke server MCP Pen to Figma lokal (Claude Code) di komputer sendiri."
+  }
+}

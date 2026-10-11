@@ -1,0 +1,98 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { normalize, parseJsonc, listFrames } from '../server/lib/normalize.mjs'
+import { iconUrls } from '../server/lib/assets.mjs'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const fixture = path.join(here, 'fixtures', 'demo.pen')
+
+const find = (node, id) => {
+  if (node.id === id) return node
+  for (const c of node.children ?? []) {
+    const hit = find(c, id)
+    if (hit) return hit
+  }
+  return null
+}
+
+test('JSON dengan komentar dan koma gantung', () => {
+  assert.deepEqual(parseJsonc('{"a": "x // bukan komentar", /* c */ "b": [1,2,],}'), { a: 'x // bukan komentar', b: [1, 2] })
+})
+
+test('library H:, override bersarang, tema, enabled', async () => {
+  const r = await normalize(fixture, ['ROOT1'])
+  const root = r.roots[0]
+  assert.equal(root.x, undefined)
+
+  const card = find(root, 'I1')
+  assert.equal(card.type, 'frame')
+  assert.equal(card.width, 'fill_container')
+  assert.equal(find(card, 'H:title').content, 'Hello Matilda')
+  assert.equal(find(card, 'H:title').fill, '#111111')
+  assert.equal(find(card, 'P1').content, 'Body text wraps here')
+  assert.equal(find(card, 'H:lbl').content, 'Read more')
+  assert.equal(find(card, 'R1').library, 'phosphor')
+  assert.equal(find(card, 'H:ico'), null)
+
+  const darkBtn = find(root, 'I2')
+  assert.equal(darkBtn.fill, '#7CC0FF')
+  assert.equal(find(darkBtn, 'H:lbl').content, 'Submit')
+  assert.equal(find(card, 'H:cta').fill, '#1688FE')
+
+  assert.equal(find(root, 'HID'), null)
+  assert.equal(find(root, 'NOTE'), null)
+  assert.equal(find(root, 'SCR').gap, 24)
+  assert.equal(find(root, 'MISS').__missing, 'nope')
+
+  assert.ok(path.isAbsolute(find(root, 'IMG').fill.url))
+  assert.equal(r.images.size, 1)
+  assert.deepEqual([...r.icons].sort(), ['lucide|check|', 'phosphor|seal-check-fill|'])
+  assert.equal(r.stats.missingRefs, 1)
+})
+
+test('node bersarang bisa diimpor langsung dan tetap kena tema leluhur', async () => {
+  const r = await normalize(fixture, ['I2'])
+  assert.equal(r.roots[0].fill, '#7CC0FF')
+})
+
+test('override children dan ganti node di komponen bersarang tingkat dua', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'p2f-'))
+  const file = path.join(dir, 'x.pen')
+  await fs.writeFile(file, JSON.stringify({
+    version: '2.21',
+    children: [
+      { id: 'btn', type: 'frame', reusable: true, children: [{ id: 'label', type: 'text', content: 'Submit' }] },
+      { id: 'alert', type: 'frame', reusable: true, children: [
+        { id: 'message', type: 'text', content: 'This is an alert!' },
+        { id: 'ok', type: 'ref', ref: 'btn', descendants: { label: { content: 'OK' } } },
+        { id: 'cancel', type: 'ref', ref: 'btn', descendants: { label: { content: 'Cancel' } } },
+      ] },
+      { id: 'save', type: 'ref', ref: 'alert', x: 10, y: 20, descendants: {
+        message: { content: 'Unsaved' },
+        'ok/label': { content: 'Save' },
+        'cancel/label': { id: 'ic', type: 'icon', library: 'lucide', icon: 'x' },
+      } },
+    ],
+  }))
+  const r = await normalize(file, ['save'])
+  const s = r.roots[0]
+  assert.equal(find(s, 'message').content, 'Unsaved')
+  assert.equal(find(find(s, 'ok'), 'label').content, 'Save')
+  assert.equal(find(find(s, 'cancel'), 'ic').type, 'icon')
+  assert.equal(find(find(s, 'cancel'), 'label'), null)
+})
+
+test('daftar node', async () => {
+  const l = await listFrames(fixture, 'SCR')
+  assert.ok(l.items.some((i) => i.id === 'I1'))
+})
+
+test('URL ikon', () => {
+  assert.match(iconUrls('phosphor', 'SealCheck', 700)[0], /assets\/bold\/seal-check-bold\.svg$/)
+  assert.match(iconUrls('Material Symbols Rounded', 'arrow_back', 300)[0], /svg-300@.*\/rounded\/arrow_back\.svg$/)
+  assert.match(iconUrls('lucide', 'chevron-down')[0], /lucide-static@.*\/chevron-down\.svg$/)
+})

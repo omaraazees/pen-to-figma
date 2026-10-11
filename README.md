@@ -1,0 +1,85 @@
+# Pen to Figma
+
+Impor desain pen.dev (`.pen`) ke Figma langsung dari Claude Code. Polanya sama dengan html.to.design: plugin
+dibuka di Figma desktop, Claude memanggil tool MCP. Bedanya, ini membaca file `.pen` langsung (tanpa HTML),
+gratis, dan tanpa kuota.
+
+```
+Claude Code ──MCP──► server pen-to-figma (lokal) ──websocket :3056──► plugin "Pen to Figma" di Figma desktop
+                     baca .pen + library, ikon, gambar               bangun layer (font lokal seperti Gilroy terbaca)
+```
+
+## Pasang (sekali)
+
+1. Ambil versi terbaru repo ini di Mac (`git pull`).
+2. Di Terminal (repo ini = `~/Developer`):
+   ```bash
+   ~/Developer/tools/pen-to-figma/install.sh
+   ```
+   Skrip ini menjalankan `npm install` dan mendaftarkan server MCP `pen-to-figma` ke Claude Code (scope user).
+3. Figma desktop → **Plugins → Development → Import plugin from manifest…** → pilih
+   `~/Developer/tools/pen-to-figma/plugin/manifest.json`.
+
+## Pakai
+
+1. Buka file Figma tujuan, jalankan **Plugins → Development → Pen to Figma**. Biarkan panelnya terbuka
+   (titik hijau = tersambung ke Claude).
+2. Di Claude Code (sesi baru sesudah instal), minta misalnya:
+   - "Impor `iUclg` dari `~/Developer/Pen.dev/Resumedone/cv-domain-integration-feature.pen` ke Figma."
+   - "Impor `kW8qN` saja."
+   - "Impor ulang `iUclg` dan replace section yang sedang kupilih."
+
+Tool yang tersedia untuk Claude:
+
+| Tool | Fungsi |
+|---|---|
+| `pen_list` | Daftar node di file `.pen` (id, nama, ukuran). Tidak butuh plugin. |
+| `pen_import` | Impor node ke Figma. Mode `new` (ditaruh di kanan isi page, jarak 600) atau `replace` (ganti node tertentu atau yang sedang dipilih, posisi dan nama lama dipertahankan). |
+| `pen_figma_status` | Cek plugin tersambung, file, page, dan pilihan aktif. |
+| `pen_figma_focus` | Zoom ke node hasil impor. |
+
+## Yang ditangani
+
+- Format `.pen` 2.21 (spesifikasi resmi: https://docs.pencil.dev/for-developers/the-pen-format), plus bentuk lama
+  `icon_font` dan stroke objek.
+- **Library `imports`** (alias `H:` dan seterusnya): komponen dari `.lib.pen` dimuat dari disk.
+- Komponen dan instance (`ref`): override properti, override bersarang (`a/b`), ganti node (`type`), ganti anak
+  (`children`/slot). Hasilnya layer biasa (bukan instance Figma).
+- Variabel `$nama` dan tema (`theme` per node).
+- Auto layout (arah, gap, padding, justify/align, `fill_container`, `fit_content`, posisi absolut), frame tanpa
+  layout, group, clip.
+- Fill solid, gradien linear/radial/angular, gambar (cover/contain/stretch), stroke (per sisi, inner/center/outer),
+  bayangan, blur, background blur, sudut per pojok, opacity, rotasi.
+- Teks: font dicocokkan dengan font yang terpasang (misalnya bobot 600 → "SemiBold" atau "Semi Bold", mana pun
+  yang ada), ukuran, line height, letter spacing, perataan, auto width / fixed width / fixed.
+- Ikon library pen.dev (Lucide, Feather, Phosphor, Material Symbols): SVG diambil dari unpkg dan disimpan di
+  `~/.cache/pen-to-figma/icons`.
+- Gambar lokal (relatif terhadap file `.pen` atau `.lib.pen`), termasuk WebP/SVG yang dirender ulang ke PNG.
+
+Yang dilewati dengan catatan: `note`, `prompt`, `context`, `script`, `browser`, shader, flip. Mesh gradient jadi
+warna solid. Komponen yang tidak ditemukan jadi kotak magenta bernama "Komponen hilang: …".
+
+## Keamanan
+
+- Plugin hanya boleh tersambung ke `localhost:3056` (lihat `manifest.json`), tidak ke internet.
+- Tool hanya membuat node baru atau mengganti satu node yang disebut secara eksplisit. Tidak ada tool edit atau
+  hapus bebas.
+
+## Pengembangan
+
+```bash
+cd tools/pen-to-figma/server && npm install && npm test   # uji normalizer + jembatan MCP
+node tools/pen-to-figma/plugin/build.mjs                    # sesudah mengubah plugin/builder.js atau plugin/src/main.js
+```
+
+- `server/lib/normalize.mjs`: baca `.pen`, muat library, kembangkan komponen, selesaikan variabel dan tema.
+- `server/lib/assets.mjs`: ambil SVG ikon dan baca gambar.
+- `server/lib/bridge.mjs`: websocket. Sesi Claude pertama memegang port, sesi berikutnya menumpang lewat sesi pertama.
+- `plugin/builder.js`: membangun node Figma (bisa diuji lewat `use_figma`).
+- `plugin/code.js`: hasil gabungan builder + `src/main.js`, jangan diedit langsung.
+
+Port bisa diganti dengan variabel lingkungan `PEN_TO_FIGMA_PORT` (ingat sesuaikan juga `manifest.json` dan
+`ui.html`).
+
+Terinspirasi plugin [Pencil to Figma](https://github.com/gui-uxdoccom/pencildev-to-figma) (MIT), yang ditulis
+untuk format `.pen` lama (2.9) sehingga sering gagal pada file sekarang. Kode di sini ditulis ulang.

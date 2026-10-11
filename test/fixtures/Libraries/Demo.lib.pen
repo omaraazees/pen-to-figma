@@ -1,0 +1,30 @@
+{
+  "version": "2.21",
+  "themes": { "mode": ["light", "dark"] },
+  "variables": {
+    "color/brand": { "type": "color", "value": [ { "value": "#1688FE", "theme": { "mode": "light" } }, { "value": "#7CC0FF", "theme": { "mode": "dark" } } ] },
+    "color/ink": { "type": "color", "value": "#111111" },
+    "radius/pill": { "type": "number", "value": 999 }
+  },
+  "children": [
+    {
+      "id": "btn", "type": "frame", "reusable": true, "name": "Button",
+      "x": 0, "y": 0, "fill": "$color/brand", "cornerRadius": "$radius/pill",
+      "padding": [10, 20], "gap": 8, "alignItems": "center",
+      "children": [
+        { "id": "ico", "type": "icon", "library": "lucide", "icon": "check", "width": 16, "height": 16, "fill": "#FFFFFF" },
+        { "id": "lbl", "type": "text", "content": "Submit", "fill": "#FFFFFF", "fontFamily": "Inter", "fontWeight": "600", "fontSize": 14 }
+      ]
+    },
+    {
+      "id": "card", "type": "frame", "reusable": true, "name": "Card", "layout": "vertical",
+      "width": 320, "fill": "#FFFFFF", "stroke": "#E3E3E4", "strokeWidth": 1, "strokeAlignment": "inner",
+      "padding": 16, "gap": 12,
+      "children": [
+        { "id": "title", "type": "text", "content": "Card title", "fill": "$color/ink", "fontSize": 20, "fontWeight": "bold" },
+        { "id": "body", "type": "frame", "layout": "vertical", "width": "fill_container", "slot": ["btn"], "children": [] },
+        { "id": "cta", "type": "ref", "ref": "btn", "descendants": { "lbl": { "content": "Open" } } }
+      ]
+    }
+  ]
+}
