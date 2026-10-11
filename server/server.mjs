@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
-import { normalize, listFrames } from './lib/normalize.mjs'
+import { normalize, listFrames, normWeight } from './lib/normalize.mjs'
 import { fetchIcons, readImages } from './lib/assets.mjs'
 import { Bridge } from './lib/bridge.mjs'
+import { notInFigma, weightsNotInFigma } from './lib/fonts.mjs'
 
 const PORT = Number(process.env.PEN_TO_FIGMA_PORT) || 3056
 const bridge = new Bridge(PORT)
@@ -24,6 +25,49 @@ async function waitForPlugin(ms = 4000) {
   if (bridge.role !== 'leader') return
   const end = Date.now() + ms
   while (!bridge.pluginConnected() && Date.now() < end) await new Promise((r) => setTimeout(r, 200))
+}
+
+// Impor dan rapikan sama-sama bisa menunggu lama saat Figma sedang menggambar ulang file besar.
+const LONG_TIMEOUT = 15 * 60 * 1000
+
+// Pemakaian font di pohon node. fontMap (kalau ada) mengganti keluarga di tempat.
+// Hasil: { use: keluarga -> jumlah teks, combos: "keluarga|bobot|italic atau normal" -> jumlah teks }
+function fontUsage(roots, fontMap) {
+  const use = new Map()
+  const combos = new Map()
+  const walk = (n) => {
+    if (n.type === 'text') {
+      const from = n.fontFamily || 'Inter'
+      const to = fontMap?.[from]
+      if (to) n.fontFamily = to
+      const fam = to || from
+      use.set(fam, (use.get(fam) ?? 0) + 1)
+      const key = `${fam}|${normWeight(n.fontWeight)}|${n.fontStyle === 'italic' ? 'italic' : 'normal'}`
+      combos.set(key, (combos.get(key) ?? 0) + 1)
+    }
+    for (const c of n.children ?? []) walk(c)
+  }
+  roots.forEach(walk)
+  return { use, combos }
+}
+// Font atau bobot yang tidak ada di Figma akan terlihat hilang bagi semua orang yang tidak memasangnya sendiri.
+async function fontReport({ use, combos }) {
+  const missing = await notInFigma([...use.keys()])
+  const weights = (await weightsNotInFigma([...combos.keys()])).filter((w) => !missing.includes(w.family))
+  const notes = []
+  if (missing.length) {
+    notes.push(`Font tidak ada di Figma: ${missing.map((f) => `${f} (${use.get(f)} teks)`).join(', ')}. Di komputer ini tampil benar karena terpasang lokal, tapi orang lain akan melihat font hilang. Jalan keluar: minta admin memasangnya sebagai font organisasi di Figma, atau ganti saat impor dengan fontMap (misalnya {"${missing[0]}": "Inter"}).`)
+  }
+  if (weights.length) {
+    const list = weights.map((w) => `${w.family} ${w.weight}${w.italic ? ' italic' : ''} (${combos.get(`${w.family}|${w.weight}|${w.italic ? 'italic' : 'normal'}`)} teks; di Figma hanya ${w.available.join(', ') || 'tanpa italic'})`).join('; ')
+    notes.push(`Bobot font tidak ada di Figma: ${list}. Plugin memakai bobot terdekat yang terpasang di komputer ini, jadi orang lain bisa melihat font hilang atau bobot berbeda.`)
+  }
+  return {
+    fonts: [...use].map(([family, texts]) => ({ family, texts, inFigma: !missing.includes(family) })),
+    missing,
+    missingWeights: weights.map(({ family, weight, italic }) => ({ family, weight, italic })),
+    warning: notes.length ? notes.join(' ') : null,
+  }
 }
 
 // Sidik kode plugin di disk (baris PEN_BUILD di plugin/code.js) dibandingkan dengan yang dilaporkan plugin.
@@ -50,7 +94,7 @@ server.registerTool(
   {
     title: 'Status plugin Figma',
     description:
-      'Cek apakah plugin "Pen to Figma" tersambung, file dan page Figma yang sedang terbuka, daftar page, dan node yang sedang dipilih (untuk mode replace).',
+      'Cek apakah plugin "Pen to Figma" tersambung, file dan page Figma yang sedang terbuka, daftar page, dan node yang sedang dipilih (untuk mode replace). Dijawab juga saat plugin sedang bekerja: busy=true beserta aksi yang berjalan, lama berjalan, dan progresnya, jadi plugin sibuk bisa dibedakan dari plugin mati.',
     inputSchema: {},
   },
   async () => {
@@ -108,6 +152,8 @@ server.registerTool(
       keepName: z.boolean().optional().describe('Mode replace: pakai nama node lama (default true)'),
       fallbackFamily: z.string().optional().describe('Font pengganti kalau font pen tidak terpasang (default Inter)'),
       duplicates: z.enum(['replace', 'skip']).optional().describe('Mode update, kalau padanan di page lebih dari satu: "replace" (default) mengganti satu dan menghapus kembaran lainnya, "skip" melewati node itu'),
+      fontMap: z.record(z.string()).optional().describe('Ganti keluarga font saat impor, misalnya {"Inter Tight": "Inter"}. Untuk font yang tidak ada di Figma (lihat fontsNotInFigma atau pen_fonts). Bobot dan ukuran tetap'),
+      focus: z.boolean().optional().describe('Geser layar Figma ke hasil impor. Default otomatis: hanya kalau hasilnya sampai 3000 layer. Pakai false untuk impor beruntun'),
       overwriteEdited: z.boolean().optional().describe('Mode update: tetap timpa hasil impor yang isinya sudah diubah orang di Figma (jumlah layer atau teks berbeda dari saat diimpor). Default false: dilewati dan dilaporkan di editedSkipped'),
       matchByName: z.boolean().optional().describe('Mode update: ikut cocokkan node tanpa penanda lewat nama yang persis sama (untuk section lama atau buatan alat lain). Default false: hanya node buatan plugin ini yang disentuh'),
       arrange: z.enum(['row', 'pen']).optional().describe('Mode new: "row" (default) berjajar di kanan isi page, "pen" memakai posisi kanvas pen'),
@@ -118,6 +164,7 @@ server.registerTool(
       const file = expand(args.file)
       const norm = await normalize(file, args.nodeIds)
       if (!norm.roots.length) return fail(['Tidak ada node yang bisa diimpor.', ...norm.warnings].join('\n'))
+      const fontInfo = await fontReport(fontUsage(norm.roots, args.fontMap))
       const [ic, im] = await Promise.all([fetchIcons(norm.icons), readImages(norm.images)])
       await waitForPlugin()
       const opts = {
@@ -131,6 +178,7 @@ server.registerTool(
         duplicates: args.duplicates,
         matchByName: args.matchByName,
         overwriteEdited: args.overwriteEdited,
+        focus: args.focus,
         sourceFile: path.basename(file),
       }
       if (args.arrange === 'pen' && opts.mode !== 'replace') {
@@ -148,7 +196,7 @@ server.registerTool(
         'import',
         { payload: { roots: norm.roots, icons: ic.icons, images: im.images }, opts },
         {
-          timeoutMs: 15 * 60 * 1000,
+          timeoutMs: LONG_TIMEOUT,
           onProgress: (m) => {
             if (progressToken !== undefined) {
               extra.sendNotification({ method: 'notifications/progress', params: { progressToken, progress: m.nodes } }).catch(() => {})
@@ -162,16 +210,46 @@ server.registerTool(
       warnings.push(...(result.warnings ?? []))
       const stale = await staleNote(result.build ?? null)
       if (stale) warnings.unshift(stale)
+      if (fontInfo.warning) warnings.unshift(fontInfo.warning)
       return text({
         created: result.created,
+        aborted: result.aborted ?? false,
         removed: result.removed ?? [],
         copiesLeft: result.copiesLeft ?? [],
         editedSkipped: result.editedSkipped ?? [],
         figmaNodesCreated: result.nodes,
-        penNodes: norm.stats.nodes,
+        penNodes: result.penNodes ?? norm.stats.nodes,
+        focused: result.focused ?? false,
+        fonts: fontInfo.fonts,
+        fontsNotInFigma: fontInfo.missing,
+        fontWeightsNotInFigma: fontInfo.missingWeights,
         page: result.page,
         warnings,
       })
+    } catch (err) {
+      return fail(err.message)
+    }
+  },
+)
+
+server.registerTool(
+  'pen_fonts',
+  {
+    title: 'Cek font di file .pen',
+    description:
+      'Daftar keluarga font yang dipakai node .pen (atau seluruh node level atas) beserta jumlah teksnya, dan apakah font itu tersedia di Figma untuk semua orang (font bawaan, Google, atau organisasi). Font dengan inFigma=false akan terlihat hilang bagi orang yang tidak memasangnya sendiri. Pakai sebelum impor ke file bersama. Tidak butuh plugin.',
+    inputSchema: {
+      file: z.string().describe('Path file .pen, boleh diawali ~/'),
+      nodeIds: z.array(z.string()).optional().describe('Id node yang dicek; default semua node level atas'),
+    },
+  },
+  async ({ file, nodeIds }) => {
+    try {
+      const f = expand(file)
+      const ids = nodeIds?.length ? nodeIds : (await listFrames(f)).items.map((n) => n.id)
+      const norm = await normalize(f, ids)
+      const info = await fontReport(fontUsage(norm.roots))
+      return text({ fonts: info.fonts, fontsNotInFigma: info.missing, fontWeightsNotInFigma: info.missingWeights, note: info.warning })
     } catch (err) {
       return fail(err.message)
     }
@@ -190,9 +268,10 @@ server.registerTool(
       offsetX: z.number().optional().describe('Geser semua hasil secara horizontal. Tanpa offsetX/offsetY geseran otomatis: di kanan desain lain kalau ada, atau koordinat pen apa adanya'),
       offsetY: z.number().optional().describe('Geser semua hasil secara vertikal'),
       matchByName: z.boolean().optional().describe('Ikut pindahkan node tanpa penanda yang namanya persis sama dengan root pen. Default false'),
+      focus: z.boolean().optional().describe('Geser layar Figma ke hasil sesudah dirapikan. Default false, karena menggeser ke section besar memaksa Figma menggambar semuanya'),
     },
   },
-  async ({ file, pageId, offsetX, offsetY, matchByName }) => {
+  async ({ file, pageId, offsetX, offsetY, matchByName, focus }) => {
     try {
       const list = await listFrames(expand(file))
       const items = list.items
@@ -200,7 +279,7 @@ server.registerTool(
         .map((n) => ({ id: n.id, name: n.name, x: n.x, y: n.y }))
       if (!items.length) return fail('Tidak ada node level atas dengan posisi di file ini.')
       await waitForPlugin()
-      return text(await bridge.request('arrange', { items, opts: { pageId, offsetX, offsetY, matchByName, sourceFile: path.basename(expand(file)) } }, { timeoutMs: 60000 }))
+      return text(await bridge.request('arrange', { items, opts: { pageId, offsetX, offsetY, matchByName, focus, sourceFile: path.basename(expand(file)) } }, { timeoutMs: LONG_TIMEOUT }))
     } catch (err) {
       return fail(err.message)
     }

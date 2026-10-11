@@ -69,7 +69,7 @@ test('leader, follower, dan plugin palsu', async () => {
     plugin = await fakePlugin(received)
     follower = await startClient()
     const tools = await leader.listTools()
-    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_arrange', 'pen_figma_focus', 'pen_figma_status', 'pen_import', 'pen_list'])
+    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_arrange', 'pen_figma_focus', 'pen_figma_status', 'pen_fonts', 'pen_import', 'pen_list'])
 
     const list = parse(await follower.callTool({ name: 'pen_list', arguments: { file: fixture } }))
     assert.equal(list.items[0].id, 'ROOT1')
@@ -92,6 +92,8 @@ test('leader, follower, dan plugin palsu', async () => {
     const img = Object.values(req.payload.images)[0]
     assert.match(img, /^data:image\/png;base64,/)
     assert.equal(req.opts.mode, 'new')
+    // Tiap permintaan membawa tenggat, supaya plugin tidak menjalankannya sesudah pemanggil menyerah
+    assert.ok(req.deadline > Date.now() && req.deadline < Date.now() + 16 * 60 * 1000)
 
     // Susunan kanvas pen: posisi root ikut dikirim saat impor, dan bisa dirapikan belakangan
     const penPos = await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'], arrange: 'pen' } })
@@ -103,6 +105,17 @@ test('leader, follower, dan plugin palsu', async () => {
     assert.ok(!arr.isError, arr.content[0].text)
     assert.deepEqual(parse(arr).moved[0], { id: '9:9', name: 'Template - Demo', x: 5000, y: 200 })
     assert.deepEqual(received.find((m) => m.action === 'arrange').items[0], { id: 'ROOT1', name: 'Template - Demo', x: 5000, y: 200 })
+
+    // Font yang tidak ada di Figma diperingatkan, dan fontMap menggantinya sebelum dikirim ke plugin
+    assert.deepEqual(out.fontsNotInFigma, ['Inter Tight'])
+    assert.ok(out.warnings[0].includes('Font tidak ada di Figma') || out.warnings[1].includes('Font tidak ada di Figma'))
+    const fontsOnly = parse(await follower.callTool({ name: 'pen_fonts', arguments: { file: fixture } }))
+    assert.equal(fontsOnly.fonts.find((f) => f.family === 'Inter Tight').inFigma, false)
+    assert.equal(fontsOnly.fonts.find((f) => f.family === 'Inter').inFigma, true)
+    const mapped = await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'], fontMap: { 'Inter Tight': 'Inter' } } })
+    assert.deepEqual(parse(mapped).fontsNotInFigma, [])
+    const sentTexts = JSON.stringify(received.filter((m) => m.action === 'import').pop().payload.roots)
+    assert.ok(!sentTexts.includes('Inter Tight'))
 
     // Mode update diteruskan apa adanya; pencarian padanan dikerjakan plugin
     const upd = await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'], mode: 'update' } })

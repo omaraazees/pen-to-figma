@@ -37,9 +37,10 @@ Tool yang tersedia untuk Claude:
 | Tool | Fungsi |
 |---|---|
 | `pen_list` | Daftar node di file `.pen` (id, nama, ukuran). Tidak butuh plugin. |
+| `pen_fonts` | Cek font yang dipakai node `.pen` dan apakah tersedia di Figma untuk semua orang. Tidak butuh plugin. |
 | `pen_import` | Impor node ke Figma. Mode `new` (ditaruh di kanan isi page, jarak 600, atau di posisi kanvas pen dengan `arrange: "pen"`) atau `replace` (ganti node tertentu atau yang sedang dipilih, posisi dan nama lama dipertahankan), atau `update` (tiap node mencari padanannya sendiri di page lalu diganti di tempat; yang belum ada jadi impor baru; kalau ada kembaran dari impor lama, satu diganti dan sisanya dihapus). |
 | `pen_figma_arrange` | Rapikan: pindahkan hasil impor di page ke posisi yang sama dengan kanvas pen. Kalau page berisi desain lain, susunan otomatis ditaruh di kanannya supaya tidak menimpa. Hanya posisi yang berubah. |
-| `pen_figma_status` | Cek plugin tersambung, file, page, dan pilihan aktif. |
+| `pen_figma_status` | Cek plugin tersambung, file, page, dan pilihan aktif. Dijawab juga saat plugin sibuk (`busy`, aksi yang berjalan, progres). |
 | `pen_figma_focus` | Zoom ke node hasil impor. |
 
 ## Yang ditangani
@@ -65,6 +66,22 @@ Tool yang tersedia untuk Claude:
 Yang dilewati dengan catatan: `note`, `prompt`, `context`, `script`, `browser`, shader. Mesh gradient jadi
 warna solid. Komponen yang tidak ditemukan jadi kotak magenta bernama "Komponen hilang: …".
 
+## Font
+
+Plugin berjalan di aplikasi desktop, yang ikut melihat font di komputermu. Jadi font yang hanya terpasang lokal
+tampil benar di layarmu, tapi orang lain melihat font hilang. Untuk mencegahnya:
+
+- `spec/figma-fonts.json` menyimpan daftar keluarga font yang tersedia di Figma (bawaan, Google, organisasi),
+  diambil dari server Figma. `pen_import` membandingkannya dengan font di desain dan menaruh peringatan di baris
+  pertama `warnings` kalau ada yang tidak tersedia, juga di `fontsNotInFigma`.
+- `pen_fonts` melakukan pengecekan yang sama tanpa mengimpor.
+- `fontMap` mengganti keluarga font saat impor, misalnya `{"Inter Tight": "Inter"}`.
+- `spec/figma-font-styles.json` menyimpan bobot yang tersedia untuk keluarga yang sering dipakai, jadi bobot yang
+  tidak ada di Figma ikut diperingatkan. Font organisasi yang baru dipasang cukup ditambahkan ke `tambahan` di
+  berkas itu.
+- Daftar itu perlu diperbarui kalau organisasi menambah font. Caranya: jalankan `listAvailableFontsAsync` lewat
+  Figma MCP dan bangun ulang filternya (lihat catatan di berkas itu dan di `server/lib/fonts.mjs`).
+
 ## Keamanan
 
 - Plugin hanya boleh tersambung ke `localhost:3056` (lihat `manifest.json`), tidak ke internet.
@@ -75,8 +92,8 @@ warna solid. Komponen yang tidak ditemukan jadi kotak magenta bernama "Komponen 
   yang sama tapi id-nya berbeda, jadi mode `update` tidak mengganti atau menghapusnya, hanya melaporkannya di
   `copiesLeft`.
 - Hasil impor yang isinya sudah diubah orang tidak ditimpa. Saat impor, plugin mencatat jumlah layer dan jumlah
-  karakter teks. Kalau saat `update` angkanya beda, node itu dilewati dan dilaporkan di `editedSkipped`. Timpa
-  dengan `overwriteEdited: true`. Yang tidak terdeteksi: perubahan warna, posisi, atau ukuran saja.
+  karakter teks, serta posisi dan ukuran semua layer di dalamnya. Kalau saat `update` beda, node itu dilewati dan
+  dilaporkan di `editedSkipped`. Timpa dengan `overwriteEdited: true`. Yang tidak terdeteksi: perubahan warna saja.
 - Kalau hasil impor asli untuk root yang sama lebih dari satu (impor baru dijalankan dua kali), satu diganti dan
   sisanya dihapus, dilaporkan di `removed`. Matikan dengan `duplicates: "skip"`.
 - Figma tidak menyimpan siapa pembuat tiap layer, jadi plugin tidak bisa tahu nama desainernya. Yang dicatat hanya

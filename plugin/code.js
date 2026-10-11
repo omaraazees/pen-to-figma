@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = 'db0071e8'
+var PEN_BUILD = '9a3c569b'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -320,6 +320,9 @@ var PenBuilder = (function () {
     this.counts = {}
     this.hashes = {}
     this.made = 0
+    this.lost = 0
+    this.fontUse = {}
+    this.existing = null
     this.fontBook = null
     this.onProgress = (opts && opts.onProgress) || function () {}
   }
@@ -346,6 +349,25 @@ var PenBuilder = (function () {
     return fallback
   }
 
+  function countTree(pn) {
+    var n = 1, kids = (pn && pn.children) || []
+    for (var i = 0; i < kids.length; i++) n += countTree(kids[i])
+    return n
+  }
+  // Membuat satu node beserta isinya. Kalau gagal atau dilewati, jumlah node pen yang tidak menjadi layer dicatat,
+  // supaya selisih antara jumlah node pen dan layer Figma selalu bisa dijelaskan di hasil impor.
+  async function tryCreate(pn, parent, parentAuto, ctx) {
+    var before = ctx.made, out = null
+    try {
+      out = await createNode(pn, parent, parentAuto, ctx)
+    } catch (e) {
+      if (e && e.penAbort) throw e
+      ctx.warn('Node ' + (pn && pn.id) + ' gagal: ' + e.message)
+    }
+    if (!out) ctx.lost += Math.max(0, countTree(pn) - (ctx.made - before))
+    return out
+  }
+
   async function createNode(pn, parent, parentAuto, ctx) {
     var node = null
     var t = pn.type
@@ -366,7 +388,14 @@ var PenBuilder = (function () {
     parent.appendChild(node)
     ctx.made++
     if (ctx.made % 200 === 0) ctx.onProgress(ctx.made)
-    if (ctx.made % 250 === 0) await new Promise(function (r) { setTimeout(r, 0) })
+    if (ctx.made % 250 === 0) {
+      await new Promise(function (r) { setTimeout(r, 0) })
+      if (ctx.opts.deadline && Date.now() > ctx.opts.deadline) {
+        var stop = new Error('tenggat lewat')
+        stop.penAbort = true
+        throw stop
+      }
+    }
 
     var absolute = parentAuto && pn.layoutPosition === 'absolute'
     if (absolute) node.layoutPositioning = 'ABSOLUTE'
@@ -416,13 +445,7 @@ var PenBuilder = (function () {
       // Ukuran sementara dulu supaya anak fill_container punya ruang
       node.resize(Math.max(0.01, initialDim(w, 100)), Math.max(0.01, initialDim(h, 100)))
       var kids = pn.children || []
-      for (var i = 0; i < kids.length; i++) {
-        try {
-          await createNode(kids[i], node, auto, ctx)
-        } catch (e) {
-          ctx.warn('Node ' + (kids[i] && kids[i].id) + ' gagal: ' + e.message)
-        }
-      }
+      for (var i = 0; i < kids.length; i++) await tryCreate(kids[i], node, auto, ctx)
       applyFrameSizing(node, pn, w, h, auto, inFlow, ctx)
     } else if (t !== 'text' && t !== 'icon' && t !== 'path') {
       var fw = initialDim(w, 0), fh = initialDim(h, 0)
@@ -521,6 +544,7 @@ var PenBuilder = (function () {
   async function buildText(node, pn, ctx) {
     var font = ctx.fontBook.resolve(pn.fontFamily || 'Inter', normWeight(pn.fontWeight), pn.fontStyle === 'italic')
     node.fontName = font
+    ctx.fontUse[font.family] = (ctx.fontUse[font.family] || 0) + 1
     node.characters = pn.content === undefined || pn.content === null ? '' : String(pn.content)
     if (pn.fontSize !== undefined) node.fontSize = Math.max(1, Number(pn.fontSize) || 12)
     node.fills = makePaints(pn.fill !== undefined ? pn.fill : '#000000', ctx)
@@ -656,15 +680,12 @@ var PenBuilder = (function () {
     figma.currentPage.appendChild(temp)
     var made = []
     for (var i = 0; i < kids.length; i++) {
-      try {
-        var n = await createNode(kids[i], temp, false, ctx)
-        if (n) made.push(n)
-      } catch (e) {
-        ctx.warn('Node ' + (kids[i] && kids[i].id) + ' gagal: ' + e.message)
-      }
+      var n = await tryCreate(kids[i], temp, false, ctx)
+      if (n) made.push(n)
     }
     if (!made.length) { temp.remove(); return null }
     var g = figma.group(made, temp)
+    ctx.made++
     parent.appendChild(g)
     temp.remove()
     g.name = pn.name ? String(pn.name) : 'Group'
@@ -738,14 +759,21 @@ var PenBuilder = (function () {
     try { self = node.getPluginData('selfId') || '' } catch (e) {}
     return !self || self === node.id
   }
-  // Sidik isi: jumlah layer di dalam node dan jumlah karakter teksnya, dicatat sesudah impor. Kalau saat impor
-  // berikutnya angkanya beda, ada orang yang menambah, menghapus, atau mengubah teks di dalamnya.
+  // Sidik isi: jumlah layer, jumlah karakter teks, serta posisi dan ukuran semua layer di dalam node, dicatat
+  // sesudah impor. Kalau saat impor berikutnya beda, ada orang yang menambah, menghapus, menggeser, mengubah ukuran,
+  // atau mengubah teks di dalamnya. Perubahan warna saja tidak terbaca.
   function fingerprint(node) {
-    if (!('findAll' in node)) return '0:0'
+    if (!('findAll' in node)) return '0:0:0'
     var all = node.findAll(function () { return true })
-    var chars = 0
-    for (var i = 0; i < all.length; i++) if (all[i].type === 'TEXT') chars += all[i].characters.length
-    return all.length + ':' + chars
+    var chars = 0, geo = 0
+    for (var i = 0; i < all.length; i++) {
+      var n = all[i]
+      if (n.type === 'TEXT') chars += n.characters.length
+      // Posisi dan ukuran tiap layer, dibulatkan, dijumlah tanpa bergantung urutan.
+      var h = Math.imul(Math.round(n.x) + 7919, 31) ^ Math.imul(Math.round(n.y) + 104729, 131) ^ Math.imul(Math.round(n.width) + 1299709, 524287) ^ Math.imul(Math.round(n.height) + 15485863, 8191)
+      geo = (geo + (h >>> 0)) >>> 0
+    }
+    return all.length + ':' + chars + ':' + geo
   }
   function stampFingerprint(node) {
     try { node.setPluginData('contentPrint', fingerprint(node)) } catch (e) {}
@@ -753,7 +781,11 @@ var PenBuilder = (function () {
   function editedSinceImport(node) {
     var saved = ''
     try { saved = node.getPluginData('contentPrint') || '' } catch (e) {}
-    return saved !== '' && saved !== fingerprint(node)
+    if (saved === '') return false
+    var now = fingerprint(node)
+    // Sidik versi lama hanya punya dua bagian (layer dan karakter): bandingkan bagian itu saja.
+    if (saved.split(':').length === 2) return saved !== now.split(':').slice(0, 2).join(':')
+    return saved !== now
   }
   function sourceOf(node) {
     try { return node.getPluginData('sourceId') || '' } catch (e) { return '' }
@@ -769,11 +801,21 @@ var PenBuilder = (function () {
   // dibuat plugin ini (termasuk salinannya, karena salinan di Figma membawa penanda yang sama). Desain orang lain
   // tidak punya penanda, jadi tidak pernah ikut terpilih. Pencocokan lewat nama hanya kalau diminta (byName), untuk
   // section lama yang dibuat sebelum penanda ada atau lewat alat lain.
-  function findExisting(page, root, file, byName) {
-    var marked = []
+  // Indeks penanda asal di satu page: sourceId -> daftar node. Dibuat sekali per panggilan impor, bukan per root,
+  // karena memindai page berisi puluhan ribu node itu mahal.
+  function indexMarked(page) {
+    var marked = [], map = {}
     try { marked = page.findAllWithCriteria({ pluginData: { keys: ['sourceId'] } }) } catch (e) { marked = [] }
+    for (var i = 0; i < marked.length; i++) {
+      var k = sourceOf(marked[i])
+      if (k) (map[k] = map[k] || []).push(marked[i])
+    }
+    return map
+  }
+  function findExisting(page, root, file, byName, index) {
+    var marked = (index || indexMarked(page))[String(root.id)] || []
     var hits = []
-    for (var i = 0; i < marked.length; i++) if (sourceOf(marked[i]) === String(root.id) && sameFile(marked[i], file)) hits.push(marked[i])
+    for (var i = 0; i < marked.length; i++) if (!marked[i].removed && sameFile(marked[i], file)) hits.push(marked[i])
     if (!byName || !root.name) return hits
     var name = String(root.name)
     var hadMarked = hits.length > 0
@@ -793,21 +835,19 @@ var PenBuilder = (function () {
       var sec = figma.createSection()
       container.appendChild(sec)
       sec.name = root.name ? String(root.name) : 'Section'
+      ctx.made++
       var w = initialDim(parseSize(root.width), 100), h = initialDim(parseSize(root.height), 100)
       sec.resizeWithoutConstraints(Math.max(1, w), Math.max(1, h))
       var paints = makePaints(root.fill, ctx)
       sec.fills = paints
       var kids = root.children || []
       for (var i = 0; i < kids.length; i++) {
-        try {
-          var kid = await createNode(kids[i], sec, false, ctx)
-          if (kid) markSource(kid, kids[i].id, ctx.opts.sourceFile)
-        } catch (e) { ctx.warn('Node ' + (kids[i] && kids[i].id) + ' gagal: ' + e.message) }
+        var kid = await tryCreate(kids[i], sec, false, ctx)
+        if (kid) markSource(kid, kids[i].id, ctx.opts.sourceFile)
       }
       return sec
     }
-    var node = await createNode(root, container, false, ctx)
-    return node
+    return await tryCreate(root, container, false, ctx)
   }
 
   /**
@@ -844,6 +884,7 @@ var PenBuilder = (function () {
 
     var gap = opts.gap !== undefined ? opts.gap : 600
     var created = []
+    var aborted = false
     var removed = []
     var copies = []
     var edited = []
@@ -867,7 +908,7 @@ var PenBuilder = (function () {
         var ch = page.children[pc]
         if (!('x' in ch)) continue
         var chSrc = sourceOf(ch)
-        if (chSrc && opts.positions[chSrc] && sameFile(ch, opts.sourceFile)) { if (!anchor) anchor = { node: ch, pos: opts.positions[chSrc] } }
+        if (chSrc && opts.positions[chSrc] && sameFile(ch, opts.sourceFile) && isOriginal(ch)) { if (!anchor) anchor = { node: ch, pos: opts.positions[chSrc] } }
         else foreign.push(ch)
       }
       if (anchor) posOff = { dx: anchor.node.x - (Number(anchor.pos.x) || 0), dy: anchor.node.y - (Number(anchor.pos.y) || 0) }
@@ -883,7 +924,8 @@ var PenBuilder = (function () {
       var old = fixedOld
       if (opts.mode === 'update') {
         // Ganti hasil impor yang sudah ada; kalau belum ada, impor sebagai baru.
-        var found = findExisting(page, root, opts.sourceFile, opts.matchByName === true)
+        if (!ctx.existing) ctx.existing = indexMarked(page)
+        var found = findExisting(page, root, opts.sourceFile, opts.matchByName === true, ctx.existing)
         // Salinan buatan orang (penanda sama, id beda) tidak pernah diganti atau dihapus, hanya dilaporkan.
         var hits = []
         for (var hf = 0; hf < found.length; hf++) {
@@ -918,11 +960,27 @@ var PenBuilder = (function () {
         }
       }
       var asSection = opts.asSection === true || (opts.asSection !== false && (old ? old.type === 'SECTION' : root.type === 'frame' && root.layout === 'none' && (root.children || []).length > 0))
+      if (opts.deadline && Date.now() > opts.deadline) {
+        ctx.warn('Impor dihentikan karena tenggat lewat: ' + (roots.length - r) + ' dari ' + roots.length + ' root belum diimpor, mulai dari "' + (root.name || root.id) + '".')
+        aborted = true
+        break
+      }
       var container = old ? old.parent : page
       var made
+      var before = {}
+      for (var bc = 0; bc < container.children.length; bc++) before[container.children[bc].id] = true
       try {
         made = await buildRoot(root, container, ctx, asSection)
       } catch (e) {
+        if (e && e.penAbort) {
+          // Tenggat lewat di tengah root ini: buang yang setengah jadi supaya file tidak berisi section tanggung.
+          // Root yang sudah selesai dibiarkan, dan yang lama (mode update) belum disentuh.
+          var kids = container.children.slice()
+          for (var kc = 0; kc < kids.length; kc++) if (!before[kids[kc].id]) kids[kc].remove()
+          ctx.warn('Impor dihentikan karena tenggat lewat: ' + (roots.length - r) + ' dari ' + roots.length + ' root belum diimpor, mulai dari "' + (root.name || root.id) + '".')
+          aborted = true
+          break
+        }
         throw new Error('Impor "' + (root.name || root.id) + '" gagal: ' + e.message)
       }
       if (!made) continue
@@ -961,10 +1019,17 @@ var PenBuilder = (function () {
     var missingFonts = Object.keys(ctx.fontBook.missing)
     if (missingFonts.length) ctx.warn('Font tidak terpasang, diganti ' + ctx.fontBook.fallbackFamily + ': ' + missingFonts.join(', '))
     for (var c in ctx.counts) ctx.warn(ctx.counts[c] + 'x ' + c)
+    var penTotal = 0
+    for (var pt = 0; pt < roots.length; pt++) penTotal += countTree(roots[pt])
+    var skippedRoots = 0
+    for (var sr = 0; sr < edited.length; sr++) if (!edited[sr].kept) skippedRoots++
+    if (ctx.lost) ctx.warn(ctx.lost + ' node pen tidak menjadi layer (rinciannya di catatan lain: tipe yang dilewati, path kosong, group kosong, atau node gagal).')
+    var fonts = []
+    for (var ff in ctx.fontUse) fonts.push({ family: ff, texts: ctx.fontUse[ff] })
     if (removed.length) ctx.warn(removed.length + ' kembaran lama dihapus: ' + removed.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
     if (copies.length) ctx.warn(copies.length + ' salinan buatan orang dibiarkan: ' + copies.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
     if (edited.length) ctx.warn(edited.length + ' hasil impor tidak ditimpa karena isinya sudah diubah di Figma: ' + edited.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', ') + '. Pakai overwriteEdited kalau memang mau ditimpa.')
-    return { created: created, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+    return { created: created, aborted: aborted, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
   }
 
   // Geseran supaya susunan pen (posisi items) berada di kanan node lain, rata atas.
@@ -1009,7 +1074,8 @@ var PenBuilder = (function () {
       var n = page.children[k]
       if (!('x' in n)) continue
       var sid = sourceOf(n)
-      var it = sid && byId[sid] && sameFile(n, opts.sourceFile) ? byId[sid] : null
+      // Salinan buatan orang membawa penanda yang sama, tapi bukan milik plugin: tidak dipindah.
+      var it = sid && byId[sid] && sameFile(n, opts.sourceFile) && isOriginal(n) ? byId[sid] : null
       if (!it && !sid && opts.matchByName === true && nameCount[n.name] === 1 && figNameCount[n.name] === 1) it = byName[n.name]
       if (!it) { others.push(n); continue }
       if (used[it.id]) { skipped.push({ id: n.id, name: n.name, reason: 'kembar' }); others.push(n); continue }
@@ -1066,14 +1132,33 @@ figma.ui.onmessage = function (msg) {
   if (!msg || !msg.type) return
   if (msg.type === 'ui-ready') { post({ type: 'info', info: info() }); return }
   if (msg.type === 'request') {
+    // Status dijawab langsung, tidak ikut antre di belakang impor.
+    if (msg.action === 'status') { handle(msg); return }
     queue = queue.then(function () { return handle(msg) })
   }
+}
+
+// Layar hanya digeser ke hasil kalau diminta, atau kalau hasilnya kecil. Menggeser ke puluhan ribu node memaksa
+// Figma menggambar semuanya sekaligus dan bisa membuat aplikasi beku.
+var FOCUS_LIMIT = 3000
+async function focusOn(ids) {
+  var nodes = []
+  for (var i = 0; i < ids.length; i++) {
+    var n = await figma.getNodeByIdAsync(ids[i])
+    if (n) nodes.push(n)
+  }
+  if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes)
 }
 
 async function handle(msg) {
   var id = msg.id
   try {
     var result
+    // Permintaan yang tenggatnya sudah lewat tidak dijalankan: pemanggilnya sudah dianggap gagal, jadi kalau
+    // dijalankan belakangan hasilnya mengubah file tanpa ada yang tahu.
+    if (msg.deadline && Date.now() > msg.deadline) {
+      throw new Error('Permintaan ' + msg.action + ' sudah lewat tenggat saat gilirannya tiba, jadi tidak dijalankan.')
+    }
     if (msg.action === 'status') {
       result = info()
     } else if (msg.action === 'import') {
@@ -1085,25 +1170,16 @@ async function handle(msg) {
         opts.replaceNodeId = sel[0].id
       }
       opts.onProgress = function (n) { post({ type: 'progress', id: id, nodes: n }) }
+      opts.deadline = msg.deadline
       result = await PenBuilder.build(msg.payload, opts)
-      if (result.created.length) {
-        var nodes = []
-        for (var i = 0; i < result.created.length; i++) {
-          var n = await figma.getNodeByIdAsync(result.created[i].id)
-          if (n) nodes.push(n)
-        }
-        if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes)
-      }
+      var wantFocus = opts.focus === true || (opts.focus !== false && result.nodes <= FOCUS_LIMIT)
+      result.focused = wantFocus && result.created.length > 0
+      if (result.focused) await focusOn(result.created.map(function (c) { return c.id }))
     } else if (msg.action === 'arrange') {
-      result = await PenBuilder.arrange(msg.items || [], msg.opts || {})
-      if (result.moved.length) {
-        var movedNodes = []
-        for (var j = 0; j < result.moved.length; j++) {
-          var mn = await figma.getNodeByIdAsync(result.moved[j].id)
-          if (mn) movedNodes.push(mn)
-        }
-        if (movedNodes.length) figma.viewport.scrollAndZoomIntoView(movedNodes)
-      }
+      var aopts = msg.opts || {}
+      result = await PenBuilder.arrange(msg.items || [], aopts)
+      result.focused = aopts.focus === true && result.moved.length > 0
+      if (result.focused) await focusOn(result.moved.map(function (m) { return m.id }))
     } else if (msg.action === 'focus') {
       var node = await figma.getNodeByIdAsync(msg.nodeId)
       if (!node) throw new Error('Node ' + msg.nodeId + ' tidak ditemukan.')

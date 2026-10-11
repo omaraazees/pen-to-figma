@@ -1,0 +1,120 @@
+{
+ "catatan": "Bobot yang tersedia di server Figma per keluarga font, untuk keluarga yang dipakai di berkas pen Umar dan beberapa yang umum. normal dan italic dipisah. Keluarga yang tidak tercantum hanya dicek keberadaannya lewat figma-fonts.json. Diturunkan dari nama gaya di listAvailableFontsAsync (Thin 100, ExtraLight atau UltraLight 200, Light 300, Regular 400, Medium 500, SemiBold 600, Bold 700, ExtraBold atau Heavy 800, Black 900).",
+ "diambil": "2026-10-11",
+ "tambahan": [],
+ "catatanTambahan": "Isi 'tambahan' dengan nama keluarga yang baru dipasang sebagai font organisasi (misalnya \"Inter Tight\") supaya tidak lagi diperingatkan tanpa harus membangun ulang figma-fonts.json.",
+ "families": {
+  "Gilroy": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "Lato": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "Figtree": {
+   "normal": [300, 400, 500, 600, 700, 800, 900],
+   "italic": [300, 400, 500, 600, 700, 800, 900]
+  },
+  "Inter": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "Bebas Neue": {
+   "normal": [400],
+   "italic": []
+  },
+  "JetBrains Mono": {
+   "normal": [100, 200, 300, 400, 500, 700, 800],
+   "italic": [100, 200, 300, 400, 500, 700, 800]
+  },
+  "Space Grotesk": {
+   "normal": [300, 400, 500, 700],
+   "italic": []
+  },
+  "Montserrat": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "Outfit": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": []
+  },
+  "Crimson Text": {
+   "normal": [400, 600, 700],
+   "italic": [400, 600, 700]
+  },
+  "Instrument Serif": {
+   "normal": [400],
+   "italic": [400]
+  },
+  "Raleway": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "Butler": {
+   "normal": [200, 300, 400, 500, 700, 800, 900],
+   "italic": []
+  },
+  "Roboto": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "Geist": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": []
+  },
+  "Source Serif 4": {
+   "normal": [200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "SF Pro": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "SF Pro Text": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "SF Pro Display": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "SF Compact": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "DM Sans": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "Poppins": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "Manrope": {
+   "normal": [200, 300, 400, 500, 600, 700, 800],
+   "italic": []
+  },
+  "Plus Jakarta Sans": {
+   "normal": [200, 300, 400, 500, 600, 700, 800],
+   "italic": [200, 300, 400, 500, 600, 700, 800]
+  },
+  "Playfair Display": {
+   "normal": [400, 500, 600, 700, 800, 900],
+   "italic": [400, 500, 600, 700, 800, 900]
+  },
+  "Open Sans": {
+   "normal": [300, 400, 500, 600, 700, 800],
+   "italic": [300, 400, 500, 600, 700, 800]
+  },
+  "Work Sans": {
+   "normal": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  },
+  "Nunito": {
+   "normal": [200, 300, 400, 500, 600, 700, 800, 900],
+   "italic": [200, 300, 400, 500, 600, 700, 800, 900]
+  }
+ }
+}

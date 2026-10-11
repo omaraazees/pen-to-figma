@@ -24,14 +24,33 @@ figma.ui.onmessage = function (msg) {
   if (!msg || !msg.type) return
   if (msg.type === 'ui-ready') { post({ type: 'info', info: info() }); return }
   if (msg.type === 'request') {
+    // Status dijawab langsung, tidak ikut antre di belakang impor.
+    if (msg.action === 'status') { handle(msg); return }
     queue = queue.then(function () { return handle(msg) })
   }
+}
+
+// Layar hanya digeser ke hasil kalau diminta, atau kalau hasilnya kecil. Menggeser ke puluhan ribu node memaksa
+// Figma menggambar semuanya sekaligus dan bisa membuat aplikasi beku.
+var FOCUS_LIMIT = 3000
+async function focusOn(ids) {
+  var nodes = []
+  for (var i = 0; i < ids.length; i++) {
+    var n = await figma.getNodeByIdAsync(ids[i])
+    if (n) nodes.push(n)
+  }
+  if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes)
 }
 
 async function handle(msg) {
   var id = msg.id
   try {
     var result
+    // Permintaan yang tenggatnya sudah lewat tidak dijalankan: pemanggilnya sudah dianggap gagal, jadi kalau
+    // dijalankan belakangan hasilnya mengubah file tanpa ada yang tahu.
+    if (msg.deadline && Date.now() > msg.deadline) {
+      throw new Error('Permintaan ' + msg.action + ' sudah lewat tenggat saat gilirannya tiba, jadi tidak dijalankan.')
+    }
     if (msg.action === 'status') {
       result = info()
     } else if (msg.action === 'import') {
@@ -43,25 +62,16 @@ async function handle(msg) {
         opts.replaceNodeId = sel[0].id
       }
       opts.onProgress = function (n) { post({ type: 'progress', id: id, nodes: n }) }
+      opts.deadline = msg.deadline
       result = await PenBuilder.build(msg.payload, opts)
-      if (result.created.length) {
-        var nodes = []
-        for (var i = 0; i < result.created.length; i++) {
-          var n = await figma.getNodeByIdAsync(result.created[i].id)
-          if (n) nodes.push(n)
-        }
-        if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes)
-      }
+      var wantFocus = opts.focus === true || (opts.focus !== false && result.nodes <= FOCUS_LIMIT)
+      result.focused = wantFocus && result.created.length > 0
+      if (result.focused) await focusOn(result.created.map(function (c) { return c.id }))
     } else if (msg.action === 'arrange') {
-      result = await PenBuilder.arrange(msg.items || [], msg.opts || {})
-      if (result.moved.length) {
-        var movedNodes = []
-        for (var j = 0; j < result.moved.length; j++) {
-          var mn = await figma.getNodeByIdAsync(result.moved[j].id)
-          if (mn) movedNodes.push(mn)
-        }
-        if (movedNodes.length) figma.viewport.scrollAndZoomIntoView(movedNodes)
-      }
+      var aopts = msg.opts || {}
+      result = await PenBuilder.arrange(msg.items || [], aopts)
+      result.focused = aopts.focus === true && result.moved.length > 0
+      if (result.focused) await focusOn(result.moved.map(function (m) { return m.id }))
     } else if (msg.action === 'focus') {
       var node = await figma.getNodeByIdAsync(msg.nodeId)
       if (!node) throw new Error('Node ' + msg.nodeId + ' tidak ditemukan.')

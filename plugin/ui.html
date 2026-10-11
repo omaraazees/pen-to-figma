@@ -37,12 +37,15 @@ var PORT = 3056
 var ws = null
 var lastInfo = null
 var state = 'off'          // off | on | busy | error
-var current = null         // { id, total }
 var $ = function (id) { return document.getElementById(id) }
 
 // ── Status ──────────────────────────────────────────────────────────────────
 // Panel sengaja hanya menampilkan satu status. Rincian impor (layer, peringatan, galat) dibaca Claude dari hasil tool.
 var LABEL = { on: 'Tersambung', busy: 'Mengimpor', error: 'Gagal', off: 'Belum tersambung' }
+var ACTION_LABEL = { import: 'Mengimpor', arrange: 'Merapikan', focus: 'Menuju layer' }
+// Permintaan yang sudah dikirim ke sandbox dan belum dijawab: id -> { action, started, total, done }
+var inflight = {}
+var order = []
 function setState(s, detail) {
   state = s
   document.body.dataset.state = s
@@ -56,27 +59,52 @@ function countNodes(nodes) {
   return n
 }
 
-function startImport(msg) {
-  current = { id: msg.id, total: countNodes(msg.payload.roots || []) }
-  setState('busy')
+function track(msg) {
+  inflight[msg.id] = { action: msg.action, started: Date.now(), total: msg.action === 'import' ? countNodes(msg.payload.roots || []) : 0, done: 0 }
+  order.push(msg.id)
+  paint()
 }
-
-function progress(n) {
-  if (!current) return
-  var pct = Math.min(99, Math.round((n / Math.max(1, current.total)) * 100))
-  if (pct === current.pct) return
-  current.pct = pct
-  $('pillText').textContent = LABEL.busy + ' ' + pct + '%'
+function untrack(id) {
+  delete inflight[id]
+  order = order.filter(function (x) { return x !== id })
 }
-
+function paint() {
+  var first = order.length ? inflight[order[0]] : null
+  if (!first) return
+  if (state !== 'busy') setState('busy')
+  var text = ACTION_LABEL[first.action] || 'Bekerja'
+  if (first.total) text += ' ' + Math.min(99, Math.round((first.done / Math.max(1, first.total)) * 100)) + '%'
+  if ($('pillText').textContent !== text) $('pillText').textContent = text
+}
+function progress(id, n) {
+  if (!inflight[id]) return
+  inflight[id].done = n
+  paint()
+}
 function finish(msg) {
-  current = null
+  untrack(msg.id)
+  if (order.length) { paint(); return }
   if (msg.ok) {
-    setState('on')
+    setState(ws && ws.readyState === 1 ? 'on' : 'off')
   } else {
     setState('error', msg.error || 'Terjadi kesalahan.')
     setTimeout(function () { if (state === 'error') setState(ws && ws.readyState === 1 ? 'on' : 'off') }, 4000)
   }
+}
+
+// Status dijawab dari panel ini, bukan dari sandbox. Sandbox berbagi thread dengan Figma, jadi selama impor atau
+// saat Figma berat ia tidak bisa menjawab. Panel tetap bisa, dan bisa bilang plugin sedang sibuk, bukan mati.
+function statusNow() {
+  var first = order.length ? inflight[order[0]] : null
+  var out = {}
+  for (var k in lastInfo) out[k] = lastInfo[k]
+  out.busy = !!first
+  if (first) {
+    out.running = { action: first.action, seconds: Math.round((Date.now() - first.started) / 1000) }
+    if (first.total) { out.running.nodesDone = first.done; out.running.nodesTotal = first.total }
+    out.queued = order.length - 1
+  }
+  return out
 }
 
 // ── Koneksi ─────────────────────────────────────────────────────────────────
@@ -98,8 +126,17 @@ function connect() {
     var msg
     try { msg = JSON.parse(ev.data) } catch (e) { return }
     if (msg.type !== 'request') return
+    if (msg.action === 'status' && lastInfo) {
+      send({ type: 'response', id: msg.id, ok: true, result: statusNow() })
+      return
+    }
+    if (msg.deadline && Date.now() > msg.deadline) {
+      send({ type: 'response', id: msg.id, ok: false, error: 'Permintaan ' + msg.action + ' sudah lewat tenggat, tidak dijalankan.' })
+      return
+    }
+    if (msg.action === 'status') { toSandbox(msg); return }
+    track(msg)
     if (msg.action === 'import') {
-      startImport(msg)
       prepareImages(msg.payload.images || {}).then(function (bytes) {
         msg.payload.images = bytes.images
         toSandbox(msg)
@@ -114,10 +151,10 @@ window.onmessage = function (ev) {
   var msg = ev.data && ev.data.pluginMessage
   if (!msg) return
   if (msg.type === 'info') { lastInfo = msg.info; send({ type: 'info', info: msg.info }); return }
-  if (msg.type === 'progress') { progress(msg.nodes); send(msg); return }
+  if (msg.type === 'progress') { progress(msg.id, msg.nodes); send(msg); return }
   if (msg.type === 'response') {
     if (String(msg.id).indexOf('ui-') === 0) return
-    if (current && msg.id === current.id) finish(msg)
+    if (inflight[msg.id]) finish(msg)
     send(msg)
   }
 }

@@ -61,10 +61,6 @@ export class Bridge {
           socket.send(JSON.stringify({ type: 'response', id: msg.request.id, ok: false, error: PLUGIN_MISSING }))
           return
         }
-        if (msg.request.action === 'status' && this.pluginInfo && !msg.request.fresh) {
-          socket.send(JSON.stringify({ type: 'response', id: msg.request.id, ok: true, result: this.pluginInfo }))
-          return
-        }
         const id = `f${++this.seq}`
         this.forwarded.set(id, { socket, originalId: msg.request.id })
         this.plugin.send(JSON.stringify({ ...msg.request, id }))
@@ -138,11 +134,13 @@ export class Bridge {
   async request(action, data = {}, { timeoutMs = 120000, onProgress } = {}) {
     await this.ensure()
     const id = `r${process.pid}-${++this.seq}`
-    const msg = { type: 'request', id, action, ...data }
+    // Tenggat ikut dikirim: plugin menolak menjalankan permintaan yang gilirannya baru tiba sesudah tenggat.
+    // Tanpa itu, permintaan yang sudah dilaporkan gagal di sini masih bisa jalan belakangan dan mengubah file.
+    const msg = { type: 'request', id, action, deadline: Date.now() + timeoutMs, ...data }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`Plugin tidak menjawab dalam ${Math.round(timeoutMs / 1000)} detik.`))
+        reject(new Error(`Plugin tidak menjawab dalam ${Math.round(timeoutMs / 1000)} detik. Figma mungkin sedang sibuk (cek dengan pen_figma_status). Kalau permintaan ini belum mulai dikerjakan, plugin tidak akan menjalankannya lagi.`))
       }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer, onProgress })
       if (this.role === 'leader') {

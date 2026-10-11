@@ -1,0 +1,99 @@
+// Uji asap builder dengan Figma tiruan. Bukan uji tampilan: hanya memastikan jalur impor baru, update, salinan
+// buatan orang, isi yang diubah orang, kembaran, dan rapikan tidak melempar galat dan hasilnya masuk akal.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import vm from 'node:vm'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { normalize } from '../server/lib/normalize.mjs'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+let seq = 0
+function mk(type) {
+  const n = { id: '9:' + ++seq, type, name: type, children: [], parent: null, x: 0, y: 0, width: 100, height: 100, removed: false, _pd: {}, characters: '', fontSize: 12,
+    relativeTransform: [[1, 0, 0], [0, 1, 0]], fills: [], strokes: [], effects: [], layoutMode: 'NONE',
+    appendChild(c) { if (c.parent) c.parent.children = c.parent.children.filter((x) => x !== c); c.parent = n; n.children.push(c) },
+    insertChild(i, c) { if (c.parent) c.parent.children = c.parent.children.filter((x) => x !== c); c.parent = n; n.children.splice(i, 0, c) },
+    remove() { n.removed = true; if (n.parent) n.parent.children = n.parent.children.filter((x) => x !== n) },
+    resize(w, h) { n.width = w; n.height = h }, resizeWithoutConstraints(w, h) { n.width = w; n.height = h }, rescale() {},
+    setPluginData(k, v) { n._pd[k] = v }, getPluginData(k) { return n._pd[k] || '' },
+    findAll(f) { const out = []; const w = (x) => x.children.forEach((c) => { if (!f || f(c)) out.push(c); w(c) }); w(n); return out },
+    findAllWithCriteria(c) { return n.findAll((x) => (c.types ? c.types.includes(x.type) : true) && (c.pluginData ? c.pluginData.keys.every((k) => x._pd[k]) : true)) },
+    clone() { const c = mk(type); Object.assign(c._pd, n._pd); c.name = n.name; n.children.forEach((k) => c.appendChild(k.clone())); return c },
+  }
+  return n
+}
+const page = mk('PAGE'); page.name = 'P'
+const figma = {
+  currentPage: page, root: { name: 'U', children: [page] }, currentUser: { name: 'Uji' }, mixed: Symbol('mixed'),
+  showUI() {}, on() {}, ui: { postMessage() {} }, viewport: { scrollAndZoomIntoView() {} },
+  createFrame: () => mk('FRAME'), createRectangle: () => mk('RECTANGLE'), createEllipse: () => mk('ELLIPSE'), createPolygon: () => mk('POLYGON'), createLine: () => mk('LINE'),
+  createText: () => mk('TEXT'), createSection: () => mk('SECTION'), createVector: () => mk('VECTOR'), createNodeFromSvg: () => { const f = mk('FRAME'); f.appendChild(mk('VECTOR')); return f },
+  createImage: () => ({ hash: 'h' }), group(nodes, parent) { const g = mk('GROUP'); parent.appendChild(g); nodes.forEach((x) => g.appendChild(x)); return g }, flatten: (ns) => ns[0],
+  listAvailableFontsAsync: async () => ['Inter', 'Inter Tight'].flatMap((family) => ['Regular', 'Medium', 'Semi Bold', 'SemiBold', 'Bold'].map((style) => ({ fontName: { family, style } }))),
+  loadFontAsync: async () => {}, getNodeByIdAsync: async (id) => page.findAll((x) => x.id === id)[0] || null, setCurrentPageAsync: async () => {},
+}
+const ctx = { figma, __html__: 'x', console, setTimeout, Promise, Date, Math }
+vm.runInNewContext(fs.readFileSync(path.join(here, '..', 'plugin', 'code.js'), 'utf8') + ';this.PB = PenBuilder', ctx)
+const fx = path.join(here, 'fixtures', 'demo.pen')
+const payload = async () => { const n = await normalize(fx, ['ROOT1']); return { roots: n.roots, icons: {}, images: {} } }
+const run = async (opts) => ctx.PB.build(await payload(), { sourceFile: 'demo.pen', ...opts })
+
+test('builder: impor baru, update, salinan, suntingan, kembaran, rapikan', async () => {
+  let r = await run({ mode: 'new' })
+  assert.equal(r.created.length, 1)
+  assert.equal(r.nodes, r.penNodes, 'jumlah layer sama dengan jumlah node pen')
+  assert.equal(r.lostNodes, 0)
+  const first = r.created[0].id
+
+  r = await run({ mode: 'update' })
+  assert.equal(r.created[0].replaced, first, 'update mengganti hasil impor yang ada')
+  assert.equal(page.children.length, 1)
+
+  // Salinan buatan orang: membawa penanda, id berbeda. Tidak diganti dan tidak dihapus.
+  const copy = page.children[0].clone()
+  page.appendChild(copy)
+  r = await run({ mode: 'update' })
+  assert.equal(r.copiesLeft.length, 1)
+  assert.equal(r.removed.length, 0)
+  assert.ok(page.children.includes(copy))
+
+  // Isi diubah orang: dilewati, kecuali diminta menimpa.
+  page.children.find((c) => c !== copy).appendChild(mk('RECTANGLE'))
+  r = await run({ mode: 'update' })
+  assert.equal(r.created.length, 0)
+  assert.equal(r.editedSkipped.length, 1)
+  r = await run({ mode: 'update', overwriteEdited: true })
+  assert.equal(r.created.length, 1)
+
+  // Layer digeser orang (jumlah layer dan teks tetap): juga terbaca sebagai diubah.
+  const moved = page.children.find((c) => c !== copy).children.find((c) => c.type !== 'TEXT')
+  moved.x += 12
+  r = await run({ mode: 'update' })
+  assert.equal(r.editedSkipped.length, 1, 'geseran layer terbaca')
+  moved.x -= 12
+  r = await run({ mode: 'update' })
+  assert.equal(r.created.length, 1, 'dikembalikan ke posisi semula: dianggap utuh lagi')
+
+  // Tenggat sudah lewat: tidak ada section tanggung yang tertinggal.
+  const countBefore = page.children.length
+  r = await run({ mode: 'new', deadline: Date.now() - 1 })
+  assert.equal(r.aborted, true)
+  assert.equal(page.children.length, countBefore)
+
+  // Dua hasil impor asli untuk root yang sama: satu diganti, satu dihapus. Salinan tetap ada.
+  await run({ mode: 'new' })
+  r = await run({ mode: 'update' })
+  assert.equal(r.removed.length, 1)
+  assert.ok(page.children.includes(copy))
+  assert.equal(page.children.length, 2)
+
+  // Rapikan: hanya hasil impor asli yang dipindah, salinan dihitung sebagai desain lain.
+  const copyPos = [copy.x, copy.y]
+  const a = await ctx.PB.arrange([{ id: 'ROOT1', name: 'Template - Demo', x: 5000, y: 200 }], { sourceFile: 'demo.pen' })
+  assert.equal(a.moved.length, 1)
+  assert.notEqual(a.moved[0].id, copy.id)
+  assert.deepEqual([copy.x, copy.y], copyPos)
+  assert.equal(a.otherNodes, 1)
+})

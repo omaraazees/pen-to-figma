@@ -1,0 +1,198 @@
+# Catatan bug Pen to Figma
+
+Dicatat 11 Okt 2026 dari sesi impor besar ke file Resumedone A/B test, page .CV Domain
+(delapan root dari `cv-domain-integration-feature.pen`, sekitar 35.000 node Figma). Build plugin `db0071e8`.
+
+Tiap butir diberi tanda: **Terbukti** (terlihat langsung di sesi) atau **Dugaan** (dibaca dari kode, belum diuji).
+
+## 1. `pen_figma_arrange` tidak menjawab, lalu plugin ikut diam
+
+**Terbukti.**
+
+- Urutan kejadian: lima panggilan `pen_import` selesai normal. Sesudah itu delapan section lama dihapus lewat
+  Figma MCP (`use_figma`), lalu `pen_figma_arrange` dipanggil dengan `offsetX: -21496`, `offsetY: -3221`.
+- Hasil: "Plugin tidak menjawab dalam 60 detik." Posisi section dicek lewat server sesudahnya dan belum berubah.
+- Beberapa menit kemudian `pen_figma_status` juga gagal: "Plugin tidak menjawab dalam 10 detik."
+- Di saat yang sama aplikasi Figma Umar beku.
+
+**Dugaan penyebab.** Fungsi `arrange` di `plugin/builder.js` sendiri ringan (hanya membaca `getPluginData` anak
+level atas dan mengubah x, y). Jadi kemungkinan besar bukan `arrange` yang macet, tetapi thread utama Figma yang
+sedang sibuk: baru menerima sekitar 35.000 node baru, lalu penghapusan delapan section besar dari luar plugin.
+Selama thread utama sibuk, plugin tidak bisa membalas pesan apa pun. Ini belum diuji ulang.
+
+**Status 11 Okt (build `0ab2a066`): diringankan, penyebab pasti belum diuji ulang.** `arrange` tidak lagi menggeser
+layar ke hasil kecuali diminta (`focus: true`), batas waktunya naik ke 15 menit, dan `status` dijawab dari panel
+sehingga plugin sibuk bisa dibedakan dari plugin mati. Kalau thread utama Figma memang beku, `arrange` tetap
+menunggu, tapi tidak lagi dilaporkan gagal lalu jalan diam-diam (butir 2). Belum diuji di file besar.
+
+## 2. Permintaan yang kena timeout tidak dibatalkan
+
+**Dugaan, dari kode.**
+
+- `server/lib/bridge.mjs` `request()`: saat timer habis, server hanya menghapus `pending` dan melempar error.
+  Pesan ke plugin sudah terkirim dan tidak ditarik.
+- `plugin/src/main.js`: semua permintaan masuk satu antrean (`queue = queue.then(...)`).
+- Akibat: `arrange` yang dilaporkan gagal masih bisa jalan belakangan saat Figma longgar, dan memindahkan section
+  sesudah orang lain atau alat lain mengatur posisinya. Pemanggil mengira tidak terjadi apa apa.
+- Di sesi ini tidak merusak karena posisi yang kemudian diatur manual memakai geseran yang sama.
+
+**Usul.** Beri tiap permintaan batas waktu di sisi plugin juga (plugin menolak menjalankan permintaan yang sudah
+lewat tenggatnya), atau kirim pesan `cancel` dari server saat timeout.
+
+**Status: diperbaiki, teruji lewat simulasi.** Server mengirim `deadline` di tiap permintaan
+(`server/lib/bridge.mjs`). Panel menolak permintaan yang tiba sesudah tenggat, dan sandbox memeriksa lagi saat
+gilirannya tiba di antrean (`plugin/src/main.js`). Permintaan yang sudah mulai dikerjakan tidak dihentikan di
+tengah jalan.
+
+## 3. Tidak bisa membedakan plugin sibuk dengan plugin mati
+
+**Terbukti gejalanya, penyebab dari kode.**
+
+- `status` ikut antre di belakang pekerjaan lain, dan batas waktunya 10 detik.
+- Saat impor atau Figma sedang berat, `pen_figma_status` gagal dengan pesan yang sama seperti kalau plugin
+  tertutup.
+
+**Usul.** Jawab `status` di luar antrean, dan sertakan `busy: true` beserta aksi yang sedang berjalan.
+
+**Status: diperbaiki, teruji lewat simulasi.** `status` dijawab oleh panel (`plugin/ui.html`, `statusNow`), bukan
+sandbox, jadi tetap terjawab selama impor. Isinya ditambah `busy`, `running` (aksi, lama berjalan, progres node),
+dan `queued`. Info file, page, dan pilihan diambil dari kabar terakhir sandbox.
+
+## 4. Batas waktu `arrange` tetap 60 detik
+
+**Terbukti.** `server/server.mjs` baris 203 memakai `timeoutMs: 60000`, padahal impor memakai 15 menit. Di file
+sebesar ini 60 detik tidak cukup kalau Figma sedang menggambar ulang.
+
+**Status: diperbaiki.** `arrange` memakai batas waktu yang sama dengan impor, 15 menit (`LONG_TIMEOUT`).
+
+## 5. Selisih jumlah node tanpa penjelasan
+
+**Terbukti.** Hasil impor melaporkan `penNodes` lebih besar dari `figmaNodesCreated`, dengan `warnings: []`.
+
+| Root pen | penNodes | figmaNodesCreated | Selisih |
+| --- | --- | --- | --- |
+| `JcbWY` | 8143 | 7888 | 255 |
+| `pnhk9` | 8135 | 7880 | 255 |
+| `sOrq7` | 8118 | 7863 | 255 |
+| `aeD67` | 4608 | 4550 | 58 |
+| `pduGd`, `mkPWl`, `KusWc`, `iUclg` | 6620 | 6616 | 4 |
+| `pduGd` ke file Untitled | 1601 | 1600 | 1 |
+
+Jumlah layar per section cocok dengan versi lama, jadi belum terlihat ada layar yang hilang. Yang belum jelas:
+node apa yang dilewati. Selisih 255 yang sama persis di tiga funnel dashboard menunjuk ke satu jenis node yang
+berulang. Belum diselidiki.
+
+**Usul.** Laporkan node yang dilewati per jenis di `warnings`.
+
+**Status: penyebab ketemu dan diperbaiki.** Ini salah hitung, bukan node yang hilang. Section root dan node `group`
+dibuat di Figma tapi tidak ikut dihitung: `JcbWY` punya 254 group ditambah 1 section (255), `aeD67` 57 group
+ditambah 1 (58), `pduGd` 1 section (1). Sekarang keduanya dihitung. Node yang benar-benar tidak menjadi layer
+dicatat lewat `tryCreate` dan dilaporkan di `lostNodes` serta `warnings`.
+
+## 6. Font hilang tidak dilaporkan
+
+**Terbukti.**
+
+- File Untitled: sesudah impor `pduGd`, server Figma melaporkan Gilroy hilang di ke-342 teks. Plugin
+  mengembalikan `warnings: []`. Di komputer Umar tampil benar karena Gilroy terpasang lokal.
+- File Resumedone A/B test: Copenhagen (`iUclg`) dilaporkan 424 teks Inter Tight hilang saat pertama dicek.
+  Tiga funnel dashboard masing masing sempat melaporkan 5 teks hilang, lalu nol saat dicek ulang.
+- Plugin memeriksa font dari sisi aplikasi desktop, jadi font yang hanya ada di komputer lokal lolos tanpa
+  peringatan walau orang lain akan melihat font hilang.
+
+**Usul.** Sesudah impor, hitung `hasMissingFont` dan sebutkan keluarga font yang bukan font Google atau font
+organisasi.
+
+**Status: diperbaiki, penyebab dipastikan di file asli.** Dicek lewat server Figma di page .CV Domain:
+
+- Inter Tight memang tidak ada di Figma. `loadFontAsync` menjawab "The font family Inter Tight does not exist", dan
+  dari 1.944 keluarga yang tersedia hanya ada "Inter". Jadi 424 teks Copenhagen terlihat hilang bagi siapa pun
+  yang tidak memasang Inter Tight sendiri. Ini bukan salah impor: desain pen memakai font yang tidak dimiliki Figma.
+- Gilroy aman. Gilroy adalah font organisasi dan tersedia di server. Lima teks Gilroy ExtraBold per funnel yang
+  sempat dilaporkan hilang jadi nol saat dicek ulang: itu sementara, font belum selesai dimuat di sisi server.
+- Di file Untitled, Gilroy terbaca hilang di semua teks karena file itu ada di draf pribadi, di luar organisasi.
+
+Yang dipasang: `spec/figma-fonts.json` (acuan keluarga font yang tersedia di Figma), `server/lib/fonts.mjs`,
+peringatan di baris pertama hasil `pen_import` beserta `fontsNotInFigma`, tool baru `pen_fonts` untuk mengecek
+sebelum impor, dan pilihan `fontMap` untuk mengganti keluarga font saat impor.
+
+Yang masih perlu keputusan Umar untuk Copenhagen: minta admin memasang Inter Tight sebagai font organisasi (desain
+tetap), atau ganti fontnya.
+
+## 7. Impor memaksa Figma menggambar semua hasil sekaligus
+
+**Dugaan, dari kode.** `plugin/src/main.js` memanggil `figma.viewport.scrollAndZoomIntoView(nodes)` untuk semua
+node hasil impor sebelum membalas. Untuk section berisi 8.000 node, ini memaksa render penuh di tiap impor dan
+bisa ikut menyumbang beku di butir 1.
+
+**Usul.** Beri pilihan `focus: false`, dan pakai itu untuk impor beruntun.
+
+**Status: diperbaiki.** Pilihan `focus` ada di `pen_import` dan `pen_figma_arrange`. Bawaan impor: layar hanya
+digeser kalau hasilnya sampai 3000 layer. Bawaan `arrange`: tidak digeser.
+
+## 8. Pemindaian satu page penuh di tiap impor
+
+**Dugaan, dari kode.** `plugin/builder.js` baris 772 memanggil `page.findAllWithCriteria({ pluginData: ... })`
+di tiap impor untuk mencari kembaran, dan `fingerprint()` memanggil `node.findAll(() => true)` atas seluruh
+section. Di page berisi puluhan ribu node, biayanya naik di tiap impor berikutnya.
+
+**Status: diperbaiki sebagian.** Pemindaian penanda sekarang sekali per panggilan impor (`indexMarked`), bukan
+sekali per root, dan hanya di mode `update`. `fingerprint()` masih menelusuri seluruh section sekali sesudah tiap
+root dibuat; dibiarkan karena itu dasar deteksi suntingan.
+
+## 9. Rapikan bisa memindahkan salinan buatan orang
+
+**Terbukti lewat uji asap, sudah diperbaiki (build `a28a06a2`).** `arrange` mencocokkan node lewat penanda asal
+tanpa memeriksa apakah node itu hasil impor asli. Salinan yang dibuat orang di Figma membawa penanda yang sama,
+jadi kalau urutannya lebih dulu di page, salinan itulah yang dipindah. Sekarang `arrange` dan penjangkaran
+`arrange: "pen"` hanya memakai hasil impor asli (`isOriginal`).
+
+## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
+
+Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:
+
+| Uji | Hasil |
+| --- | --- |
+| `update` section yang sudah ada | Diganti di tempat, 303 layer dari 303 node pen |
+| `update` lagi tanpa perubahan | Diganti lagi, tidak terbaca "diubah" (tidak ada alarm palsu) |
+| Salinan section dibuat lewat Figma | Dikenali, dibiarkan, dilaporkan di `copiesLeft` |
+| Satu layer digeser 15 px | `update` melewati section itu, dilaporkan di `editedSkipped` |
+| `overwriteEdited: true` | Section yang diubah ditimpa |
+| Impor baru dua kali lalu `update` | Satu diganti, satu dihapus (`removed`), salinan orang tetap ada |
+| `arrange` saat ada node lain di page | 10 section pindah ke kanan node itu, tidak menimpa |
+| `arrange` di page tanpa node lain | Koordinat pen apa adanya |
+| Impor 8.143 node (`JcbWY`) | 8.143 layer, sekitar 35 detik, `focus: false` |
+| `status` di tengah impor itu | Terjawab kurang dari 1 detik: `busy`, `running.nodesDone` 3200 lalu 6400 dari 8143 |
+| `update` Copenhagen | Peringatan "Font tidak ada di Figma: Inter Tight (424 teks)" di baris pertama |
+
+Yang diperbaiki di putaran ini:
+
+- Bobot font dicek per keluarga yang dikenal (`spec/figma-font-styles.json`, `weightsNotInFigma`), bukan hanya
+  keberadaan keluarganya.
+- Font organisasi yang baru dipasang bisa didaftarkan di `tambahan` pada `spec/figma-font-styles.json` tanpa
+  membangun ulang `spec/figma-fonts.json`.
+- Sidik isi sekarang memuat posisi dan ukuran semua layer, jadi geseran dan ubah ukuran ikut terbaca.
+- Impor berhenti bersih kalau tenggat lewat: dicek sebelum tiap root dan tiap 250 node, root yang setengah jadi
+  dibuang, hasilnya `aborted: true`.
+
+## Risiko yang masih ada
+
+- Perubahan warna saja di dalam hasil impor tidak terbaca sebagai suntingan.
+- Bobot font hanya dicek untuk keluarga yang tercantum di `spec/figma-font-styles.json`.
+- Beku di butir 1 belum direproduksi. Impor 8.143 node dan `arrange` sesudahnya berjalan lancar di file uji, tapi
+  urutan aslinya (35.000 node lalu penghapusan section besar dari alat lain) tidak diulang.
+- Server MCP milik sesi Claude yang sudah lama berjalan masih memakai kode lama. Kalau sesi lama itu yang memegang
+  port, `pen_figma_status` tidak memuat `busy` sampai sesi itu ditutup. Sesi baru memuat kode baru.
+- Menjalankan plugin lewat menu Figma hanya berhasil saat Figma di depan.
+
+## Yang berjalan baik
+
+- Delapan root masuk tanpa error, jumlah layar per section sama dengan versi lama.
+- Dua layar yang dicek lewat tangkapan server (M1 Domain 1920, Change resume 1920) rapi.
+- Nama layer tidak diberi tambahan nama tool.
+
+## Belum diperiksa
+
+- Apakah garis (stroke) hasil plugin ini kena masalah "geometri basi" seperti hasil html.to.design (garis kartu
+  terpotong di aplikasi desktop padahal render server utuh).
+- Apakah `arrange` yang kena timeout akhirnya tetap jalan.
