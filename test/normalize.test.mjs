@@ -96,3 +96,18 @@ test('URL ikon', () => {
   assert.match(iconUrls('Material Symbols Rounded', 'arrow_back', 300)[0], /svg-300@.*\/rounded\/arrow_back\.svg$/)
   assert.match(iconUrls('lucide', 'chevron-down')[0], /lucide-static@.*\/chevron-down\.svg$/)
 })
+
+test('peringatan versi baru, tipe dan properti yang belum dikenal', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'p2f-'))
+  const file = path.join(dir, 'v.pen')
+  await fs.writeFile(file, JSON.stringify({
+    version: '2.30',
+    children: [{ id: 'A', type: 'frame', glassEffect: 3, children: [{ id: 'B', type: 'hologram' }] }],
+  }))
+  const r = await normalize(file, ['A'])
+  assert.ok(r.warnings.some((w) => w.includes('2.30') && w.includes('2.21')))
+  assert.ok(r.warnings.some((w) => w.includes('glassEffect')))
+  assert.ok(r.warnings.some((w) => w.includes('hologram')))
+  const ok = await normalize(fixture, ['ROOT1'])
+  assert.ok(!ok.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru')), ok.warnings.join('\n'))
+})

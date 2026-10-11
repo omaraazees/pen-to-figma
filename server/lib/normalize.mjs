@@ -12,6 +12,35 @@ import path from 'node:path'
 const SKIP_TYPES = new Set(['note', 'prompt', 'context', 'script', 'browser'])
 const MAX_REF_DEPTH = 40
 
+// Versi format yang sudah diuji (lihat spec/pen-format.ts). Kalau dokumen lebih baru, importer memberi peringatan
+// supaya importer diperbarui (jalankan spec/check-spec.mjs).
+export const TESTED_VERSION = '2.21'
+const KNOWN_TYPES = new Set(['frame', 'group', 'rectangle', 'ellipse', 'polygon', 'path', 'text', 'icon', 'ref',
+  'note', 'prompt', 'context', 'script', 'browser', 'line', 'icon_font'])
+// Properti yang dikenal (skema 2.21 plus bentuk lama). Properti di luar daftar ini dilaporkan sebagai peringatan.
+const KNOWN_PROPS = new Set([
+  'id', 'type', 'name', 'context', 'reusable', 'theme', 'enabled', 'opacity', 'flipX', 'flipY', 'layoutPosition',
+  'metadata', 'rotation', 'x', 'y', 'width', 'height', 'fill', 'stroke', 'strokeWidth', 'strokeLinecap',
+  'strokeLinejoin', 'strokeAlignment', 'effect', 'cornerRadius', 'innerRadius', 'startAngle', 'sweepAngle',
+  'polygonCount', 'fillRule', 'geometry', 'viewBox', 'fontFamily', 'fontSize', 'fontWeight', 'letterSpacing',
+  'fontStyle', 'underline', 'lineHeight', 'textAlign', 'textAlignVertical', 'strikethrough', 'href', 'content',
+  'textGrowth', 'children', 'layout', 'gap', 'layoutIncludeStroke', 'padding', 'justifyContent', 'alignItems',
+  'clip', 'placeholder', 'slot', 'library', 'icon', 'weight', 'scriptUri', 'inputs', 'url', 'deviceId', 'zoom',
+  'scrollX', 'scrollY', 'ref', 'descendants', 'model',
+  // bentuk lama / tambahan yang tetap ditangani
+  'effects', 'iconFontName', 'iconFontFamily', 'size', 'd', 'windingRule', 'textTransform', 'textDecoration',
+  'alignSelf', 'wrap', 'dashPattern', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'locked', 'visible',
+  'arcStart', 'arcEnd', 'sides', 'segments',
+])
+
+function versionNewer(v, base) {
+  const a = String(v).split('.').map(Number), b = base.split('.').map(Number)
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0)
+  }
+  return false
+}
+
 // ── JSON dengan komentar ─────────────────────────────────────────────────────
 
 export function parseJsonc(text) {
@@ -389,8 +418,10 @@ function finalize(node, ctx, env, isRoot = false) {
   const themeHere = node.theme ? env.resolver.resolveValue(node.theme, ctx) : null
   const tctx = themeHere ? { ...ctx, ...themeHere } : ctx
 
+  if (node.type && !KNOWN_TYPES.has(node.type)) env.stats.unknownTypes[node.type] = (env.stats.unknownTypes[node.type] ?? 0) + 1
   const out = {}
   for (const [k, v] of Object.entries(node)) {
+    if (!KNOWN_PROPS.has(k) && !k.startsWith('__')) env.stats.unknownProps[k] = (env.stats.unknownProps[k] ?? 0) + 1
     if (k === 'children' || k === 'descendants' || k === '__inst' || k === 'theme' || k === 'context' || k === 'metadata') continue
     out[k] = env.resolver.resolveValue(v, tctx)
   }
@@ -465,7 +496,11 @@ export async function normalize(file, nodeIds) {
     icons: new Set(),
     images: new Set(),
     fonts: new Set(),
-    stats: { nodes: 0, disabled: 0, skipped: {}, missing: new Set() },
+    stats: { nodes: 0, disabled: 0, skipped: {}, missing: new Set(), unknownTypes: {}, unknownProps: {} },
+  }
+  const docVersion = project.doc.version
+  if (docVersion && versionNewer(docVersion, TESTED_VERSION)) {
+    warnings.push(`Format .pen versi ${docVersion} lebih baru dari yang sudah diuji importer (${TESTED_VERSION}). Hasil mungkin kurang lengkap; perbarui importer (spec/check-spec.mjs).`)
   }
   const roots = []
   for (const id of nodeIds) {
@@ -481,13 +516,16 @@ export async function normalize(file, nodeIds) {
   if (missingPaths) warnings.push(`${missingPaths} override descendants tidak menemukan targetnya (diabaikan).`)
   const skipped = Object.entries(env.stats.skipped).map(([t, n]) => `${n} ${t}`).join(', ')
   if (skipped) warnings.push(`Dilewati (tidak ada padanan di Figma): ${skipped}.`)
+  const fmt = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, n]) => `${k} (${n}x)`).join(', ')
+  if (Object.keys(env.stats.unknownTypes).length) warnings.push(`Tipe node baru yang belum dikenal importer: ${fmt(env.stats.unknownTypes)}. Importer perlu diperbarui.`)
+  if (Object.keys(env.stats.unknownProps).length) warnings.push(`Properti .pen yang belum dikenal importer: ${fmt(env.stats.unknownProps)}. Importer perlu diperbarui.`)
   return {
     roots,
     icons: env.icons,
     images: env.images,
     fonts: env.fonts,
     warnings,
-    stats: { nodes: env.stats.nodes, disabled: env.stats.disabled, missingRefs, missingPaths },
+    stats: { nodes: env.stats.nodes, disabled: env.stats.disabled, missingRefs, missingPaths, unknownTypes: env.stats.unknownTypes, unknownProps: env.stats.unknownProps },
     project,
   }
 }

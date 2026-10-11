@@ -65,6 +65,20 @@ warna solid. Komponen yang tidak ditemukan jadi kotak magenta bernama "Komponen 
 - Tool hanya membuat node baru atau mengganti satu node yang disebut secara eksplisit. Tidak ada tool edit atau
   hapus bebas.
 
+## Kalau format .pen atau Figma berubah
+
+- Saat impor, importer memberi peringatan kalau versi dokumen lebih baru dari yang diuji (`TESTED_VERSION` di
+  `server/lib/normalize.mjs`, sekarang 2.21), atau kalau ada tipe node atau properti yang belum dikenal. Peringatan
+  itu muncul di hasil `pen_import`.
+- `node spec/check-spec.mjs` membandingkan skema resmi di https://docs.pencil.dev/for-developers/the-pen-format
+  dengan salinan `spec/pen-format.ts`. Kalau berubah, skrip mencetak baris yang baru dan yang hilang.
+- Urutan memperbarui: sesuaikan `normalize.mjs` (`KNOWN_PROPS`, `TESTED_VERSION`, logika) dan `plugin/builder.js`,
+  tambah fixture dan tes, `npm test`, `node plugin/build.mjs`, uji builder lewat `use_figma` di file uji, lalu
+  `node spec/check-spec.mjs --write` supaya skema baru jadi acuan.
+- Rutinitas Claude mingguan menjalankan langkah-langkah ini otomatis (lihat wiki `project-pen-to-figma-mcp`).
+- Di Mac, ambil versi terbaru dengan `git pull` (atau `git checkout <branch> -- tools/pen-to-figma`). Plugin memuat
+  `code.js` dari disk tiap dijalankan, dan server MCP termuat ulang tiap sesi Claude baru.
+
 ## Pengembangan
 
 ```bash
