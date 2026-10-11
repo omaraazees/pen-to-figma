@@ -759,7 +759,7 @@ var PenBuilder = (function () {
 
 // Sisi sandbox plugin: menerima perintah dari UI (yang tersambung ke server MCP lewat websocket)
 // lalu menjalankan PenBuilder. Digabung dengan builder.js oleh build.mjs menjadi code.js.
-figma.showUI(__html__, { width: 360, height: 540, themeColors: true, title: 'Pen to Figma' })
+figma.showUI(__html__, { width: 200, height: 56, themeColors: true, title: 'Pen to Figma' })
 
 function info() {
   var sel = figma.currentPage.selection.map(function (n) { return { id: n.id, name: n.name, type: n.type } })
