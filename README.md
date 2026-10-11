@@ -11,17 +11,17 @@ Claude Code ──MCP──► server pen-to-figma (lokal) ──websocket :3056
 
 ## Pasang (sekali)
 
-1. Clone repo ini ke `~/Developer/projects/pen-to-figma` (atau `git pull` kalau sudah ada):
+1. Clone repo ini ke `~/Developer/Figma Plugin/pen-to-figma` (atau `git pull` kalau sudah ada):
    ```bash
-   git clone https://github.com/omaraazees/pen-to-figma.git ~/Developer/projects/pen-to-figma
+   git clone https://github.com/omaraazees/pen-to-figma.git ~/Developer/"Figma Plugin"/pen-to-figma
    ```
 2. Di Terminal:
    ```bash
-   ~/Developer/projects/pen-to-figma/install.sh
+   ~/Developer/"Figma Plugin"/pen-to-figma/install.sh
    ```
    Skrip ini menjalankan `npm install` dan mendaftarkan server MCP `pen-to-figma` ke Claude Code (scope user).
 3. Figma desktop → **Plugins → Development → Import plugin from manifest…** → pilih
-   `~/Developer/projects/pen-to-figma/plugin/manifest.json`.
+   `~/Developer/Figma Plugin/pen-to-figma/plugin/manifest.json`.
 
 ## Pakai
 
