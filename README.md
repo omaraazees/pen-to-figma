@@ -11,8 +11,11 @@ Claude Code ──MCP──► server pen-to-figma (lokal) ──websocket :3056
 
 ## Pasang (sekali)
 
-1. Ambil versi terbaru repo ini di Mac (`git pull`).
-2. Di Terminal (repo ini = `~/Developer`):
+1. Clone repo ini ke `~/Developer/tools/pen-to-figma` (atau `git pull` kalau sudah ada):
+   ```bash
+   git clone https://github.com/omaraazees/pen-to-figma.git ~/Developer/tools/pen-to-figma
+   ```
+2. Di Terminal:
    ```bash
    ~/Developer/tools/pen-to-figma/install.sh
    ```
@@ -76,14 +79,14 @@ warna solid. Komponen yang tidak ditemukan jadi kotak magenta bernama "Komponen 
   tambah fixture dan tes, `npm test`, `node plugin/build.mjs`, uji builder lewat `use_figma` di file uji, lalu
   `node spec/check-spec.mjs --write` supaya skema baru jadi acuan.
 - Rutinitas Claude mingguan menjalankan langkah-langkah ini otomatis (lihat wiki `project-pen-to-figma-mcp`).
-- Di Mac, ambil versi terbaru dengan `git pull` (atau `git checkout <branch> -- tools/pen-to-figma`). Plugin memuat
+- Di Mac, ambil versi terbaru dengan `git pull` di folder repo ini. Plugin memuat
   `code.js` dari disk tiap dijalankan, dan server MCP termuat ulang tiap sesi Claude baru.
 
 ## Pengembangan
 
 ```bash
-cd tools/pen-to-figma/server && npm install && npm test   # uji normalizer + jembatan MCP
-node tools/pen-to-figma/plugin/build.mjs                    # sesudah mengubah plugin/builder.js atau plugin/src/main.js
+(cd server && npm install && npm test)   # uji normalizer + jembatan MCP
+node plugin/build.mjs                     # sesudah mengubah plugin/builder.js atau plugin/src/main.js
 ```
 
 - `server/lib/normalize.mjs`: baca `.pen`, muat library, kembangkan komponen, selesaikan variabel dan tema.
