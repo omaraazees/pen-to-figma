@@ -66,6 +66,17 @@ Tool yang tersedia untuk Claude:
 Yang dilewati dengan catatan: `note`, `prompt`, `context`, `script`, `browser`, shader. Mesh gradient jadi
 warna solid. Komponen yang tidak ditemukan jadi kotak magenta bernama "Komponen hilang: …".
 
+## Push per layar ke frame yang sudah diatur di Figma
+
+Kalau susunan section diatur di Figma dan tautan ke layar harus tetap hidup, kirim per layar:
+
+- `pen_import` dengan `mode: "update"`, `nodeIds` berisi id layar pen, dan `onlyExisting: true`. Tiap layar dicari
+  lewat penanda asal di seluruh page (ikut walau sudah dipindah ke section lain), lalu isinya diganti di tempat.
+  Id frame, posisi, dan nama di Figma tetap. Layar yang belum punya pasangan dilewati dan dilaporkan di `notFound`.
+- `dryRun: true` menunjukkan dulu frame Figma mana yang akan diganti untuk tiap layar, tanpa mengubah file.
+- Frame tanpa penanda (dibuat sebelum penanda ada atau lewat alat lain) diganti dengan `mode: "replace"` dan
+  `replaceNodeId`. Sesudah itu frame itu berpenanda dan ikut cara di atas.
+
 ## Font
 
 Plugin berjalan di aplikasi desktop, yang ikut melihat font di komputermu. Jadi font yang hanya terpasang lokal
@@ -101,6 +112,9 @@ tampil benar di layarmu, tapi orang lain melihat font hilang. Untuk mencegahnya:
 - `matchByName: true` memperluas pencocokan ke node tanpa penanda yang namanya persis sama. Pakai hanya untuk
   section lama, dan cek dulu isi page-nya.
 - Susunan kanvas pen (`arrange: "pen"`, `pen_figma_arrange`) otomatis ditaruh di kanan desain lain di page.
+- Mode `replace` dan `update` mengganti isi di dalam section atau frame lama, bukan nodenya, jadi id node dan tautan
+  Figma ke section serta layar di dalamnya tetap hidup. Layar dicocokkan lewat penanda asal; layar baru ditambah,
+  layar yang sudah tidak ada di pen dibuang. `inPlace: false` kembali ke cara lama (node baru, id berubah).
 - Mode `replace` mengganti tepat satu node yang disebut. Tidak ada tool edit atau hapus bebas.
 
 ## Kalau format .pen atau Figma berubah

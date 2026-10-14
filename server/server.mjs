@@ -153,6 +153,9 @@ server.registerTool(
       fallbackFamily: z.string().optional().describe('Font pengganti kalau font pen tidak terpasang (default Inter)'),
       duplicates: z.enum(['replace', 'skip']).optional().describe('Mode update, kalau padanan di page lebih dari satu: "replace" (default) mengganti satu dan menghapus kembaran lainnya, "skip" melewati node itu'),
       fontMap: z.record(z.string()).optional().describe('Ganti keluarga font saat impor, misalnya {"Inter Tight": "Inter"}. Untuk font yang tidak ada di Figma (lihat fontsNotInFigma atau pen_fonts). Bobot dan ukuran tetap'),
+      dryRun: z.boolean().optional().describe('Mode update: hanya laporkan node Figma mana yang akan diganti untuk tiap node pen (plan), tanpa mengubah file'),
+      onlyExisting: z.boolean().optional().describe('Mode update: hanya ganti node yang sudah ada di Figma; node pen tanpa pasangan dilewati (notFound), tidak diimpor baru. Cocok untuk push per layar ke frame yang sudah diatur di Figma'),
+      inPlace: z.boolean().optional().describe('Mode replace dan update: ganti isi di dalam section atau frame lama supaya id node dan tautan Figma ke section serta layar di dalamnya tidak berubah. Default true; false membuat node baru (id berubah)'),
       focus: z.boolean().optional().describe('Geser layar Figma ke hasil impor. Default otomatis: hanya kalau hasilnya sampai 3000 layer. Pakai false untuk impor beruntun'),
       overwriteEdited: z.boolean().optional().describe('Mode update: tetap timpa hasil impor yang isinya sudah diubah orang di Figma (jumlah layer atau teks berbeda dari saat diimpor). Default false: dilewati dan dilaporkan di editedSkipped'),
       matchByName: z.boolean().optional().describe('Mode update: ikut cocokkan node tanpa penanda lewat nama yang persis sama (untuk section lama atau buatan alat lain). Default false: hanya node buatan plugin ini yang disentuh'),
@@ -165,7 +168,8 @@ server.registerTool(
       const norm = await normalize(file, args.nodeIds)
       if (!norm.roots.length) return fail(['Tidak ada node yang bisa diimpor.', ...norm.warnings].join('\n'))
       const fontInfo = await fontReport(fontUsage(norm.roots, args.fontMap))
-      const [ic, im] = await Promise.all([fetchIcons(norm.icons), readImages(norm.images)])
+      // Uji coba tidak membangun apa pun, jadi ikon dan gambar tidak perlu diambil.
+      const [ic, im] = args.dryRun ? [{ icons: {}, failed: [] }, { images: {}, failed: [] }] : await Promise.all([fetchIcons(norm.icons), readImages(norm.images)])
       await waitForPlugin()
       const opts = {
         mode: args.replaceSelection ? 'replace' : args.mode,
@@ -179,6 +183,9 @@ server.registerTool(
         matchByName: args.matchByName,
         overwriteEdited: args.overwriteEdited,
         focus: args.focus,
+        inPlace: args.inPlace,
+        dryRun: args.dryRun,
+        onlyExisting: args.onlyExisting,
         sourceFile: path.basename(file),
       }
       if (args.arrange === 'pen' && opts.mode !== 'replace') {
@@ -187,6 +194,13 @@ server.registerTool(
         opts.positions = Object.fromEntries(
           top.filter((n) => typeof n.x === 'number' && typeof n.y === 'number').map((n) => [n.id, { x: n.x, y: n.y }]),
         )
+      }
+      // Pilihan baru yang tidak dikenal plugin lama bisa berubah arti (uji coba jadi ganti sungguhan), jadi tolak
+      // kalau plugin di Figma masih memuat kode lama.
+      if (args.dryRun || args.onlyExisting) {
+        const st = await bridge.request('status', { fresh: true }, { timeoutMs: 10000 })
+        const stale = await staleNote(st.build ?? null)
+        if (stale) return fail(stale + ' Pilihan dryRun dan onlyExisting butuh plugin versi terbaru.')
       }
       if (opts.mode === 'replace' && !opts.replaceNodeId && !opts.replaceSelection) {
         return fail('Mode replace butuh replaceNodeId atau replaceSelection=true.')
@@ -211,10 +225,12 @@ server.registerTool(
       const stale = await staleNote(result.build ?? null)
       if (stale) warnings.unshift(stale)
       if (fontInfo.warning) warnings.unshift(fontInfo.warning)
+      if (result.dryRun) return text({ dryRun: true, plan: result.plan, page: result.page })
       return text({
         created: result.created,
         aborted: result.aborted ?? false,
         removed: result.removed ?? [],
+        notFound: result.notFound ?? [],
         copiesLeft: result.copiesLeft ?? [],
         editedSkipped: result.editedSkipped ?? [],
         figmaNodesCreated: result.nodes,

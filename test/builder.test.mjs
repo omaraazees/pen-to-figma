@@ -47,8 +47,22 @@ test('builder: impor baru, update, salinan, suntingan, kembaran, rapikan', async
   assert.equal(r.lostNodes, 0)
   const first = r.created[0].id
 
+  const screenBefore = page.children[0].children.filter((c) => c.type === 'FRAME').map((c) => c.id)
   r = await run({ mode: 'update' })
   assert.equal(r.created[0].replaced, first, 'update mengganti hasil impor yang ada')
+  // Ganti di tempat: id section dan id layar di dalamnya tetap, jadi tautan Figma tidak putus
+  assert.equal(r.created[0].id, first)
+  assert.equal(r.created[0].inPlace, true)
+  assert.deepEqual(page.children[0].children.filter((c) => c.type === 'FRAME').map((c) => c.id), screenBefore)
+  assert.ok(screenBefore.length > 0)
+  // Uji coba: rencana tanpa perubahan
+  const before = JSON.stringify(page.children.map((c) => c.id))
+  r = await run({ mode: 'update', dryRun: true })
+  assert.equal(r.plan[0].targets[0].id, first)
+  assert.equal(JSON.stringify(page.children.map((c) => c.id)), before)
+
+  r = await run({ mode: 'update', inPlace: false })
+  assert.notEqual(r.created[0].id, first, 'inPlace false membuat node baru')
   assert.equal(page.children.length, 1)
 
   // Salinan buatan orang: membawa penanda, id berbeda. Tidak diganti dan tidak dihapus.

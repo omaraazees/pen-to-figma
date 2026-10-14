@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = '9a3c569b'
+var PEN_BUILD = '32f67537'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -722,6 +722,85 @@ var PenBuilder = (function () {
 
   // ── Penempatan dan API utama ──────────────────────────────────────────────
 
+  // ── Ganti di tempat ─────────────────────────────────────────────────────
+  // Figma tidak mengizinkan id node diubah, jadi supaya tautan ke section atau layar tetap hidup, node lama
+  // dipertahankan dan isinya ditukar dengan hasil bangun baru.
+  var LOOK_PROPS = ['fills', 'strokes', 'strokeAlign', 'dashPattern', 'effects', 'opacity', 'blendMode', 'clipsContent',
+    'strokeTopWeight', 'strokeRightWeight', 'strokeBottomWeight', 'strokeLeftWeight',
+    'topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius', 'cornerSmoothing', 'rotation']
+  // Urutan penting: layoutMode lebih dulu, mode ukuran sesudah resize.
+  var LAYOUT_PROPS = ['layoutMode', 'layoutWrap', 'primaryAxisAlignItems', 'counterAxisAlignItems',
+    'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'itemSpacing', 'counterAxisSpacing', 'strokesIncludedInLayout',
+    'primaryAxisSizingMode', 'counterAxisSizingMode']
+  var CHILD_PROPS = ['layoutPositioning', 'layoutAlign', 'layoutGrow', 'layoutSizingHorizontal', 'layoutSizingVertical']
+
+  function copyProps(to, from, list) {
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i]
+      if (!(p in from) || !(p in to)) continue
+      try {
+        var v = from[p]
+        if (v === figma.mixed || v === undefined) continue
+        if (to[p] !== v) to[p] = v
+      } catch (e) { /* properti yang tidak berlaku di konteks ini dilewati */ }
+    }
+  }
+
+  function canAdopt(old, made) {
+    if (!old || !made || old.type !== made.type) return false
+    return old.type === 'SECTION' || old.type === 'FRAME'
+  }
+
+  function adopt(old, made) {
+    if (old.type === 'SECTION') adoptSection(old, made)
+    else adoptFrame(old, made)
+  }
+
+  // Frame: anak lama dibuang, anak baru dipindah masuk, lalu tampilan, layout, dan ukuran disalin.
+  function adoptFrame(old, made) {
+    var oldKids = old.children.slice()
+    for (var i = 0; i < oldKids.length; i++) oldKids[i].remove()
+    if ('layoutMode' in old) old.layoutMode = 'NONE'
+    var kids = made.children.slice()
+    for (var j = 0; j < kids.length; j++) old.appendChild(kids[j])
+    copyProps(old, made, LOOK_PROPS)
+    try { old.resize(Math.max(0.01, made.width), Math.max(0.01, made.height)) } catch (e) {}
+    copyProps(old, made, LAYOUT_PROPS)
+    copyProps(old, made, CHILD_PROPS)
+  }
+
+  // Section: layar yang punya penanda asal sama dipertahankan dan isinya ditukar (id layar tetap), yang baru
+  // ditambahkan, yang sudah tidak ada di pen dibuang. Urutan mengikuti hasil bangun baru.
+  function adoptSection(old, made) {
+    try { old.resizeWithoutConstraints(Math.max(1, made.width), Math.max(1, made.height)) } catch (e) {}
+    copyProps(old, made, ['fills'])
+    var bySource = {}
+    var olds = old.children.slice()
+    for (var i = 0; i < olds.length; i++) {
+      var k = sourceOf(olds[i])
+      if (k && isOriginal(olds[i]) && !bySource[k]) bySource[k] = olds[i]
+    }
+    var kept = {}
+    var kids = made.children.slice()
+    for (var j = 0; j < kids.length; j++) {
+      var nc = kids[j]
+      var src = sourceOf(nc)
+      var oc = src ? bySource[src] : null
+      if (oc && !kept[oc.id] && oc.type === nc.type && nc.type === 'FRAME') {
+        adoptFrame(oc, nc)
+        oc.name = nc.name
+        old.appendChild(oc)
+        oc.x = nc.x
+        oc.y = nc.y
+        nc.remove()
+        kept[oc.id] = true
+      } else {
+        old.appendChild(nc)
+      }
+    }
+    for (var r = 0; r < olds.length; r++) if (!kept[olds[r].id] && !olds[r].removed) olds[r].remove()
+  }
+
   function collectFonts(nodes, out) {
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i]
@@ -868,6 +947,27 @@ var PenBuilder = (function () {
       await figma.setCurrentPageAsync(page)
     }
 
+    // Uji coba (dryRun): hanya laporkan node Figma mana yang akan diganti untuk tiap node pen, tanpa mengubah apa pun.
+    if (opts.dryRun) {
+      var index = indexMarked(page)
+      var plan = []
+      for (var dr = 0; dr < roots.length; dr++) {
+        var found = findExisting(page, roots[dr], opts.sourceFile, opts.matchByName === true, index)
+        var orig = [], copyList = []
+        for (var df = 0; df < found.length; df++) {
+          var fnode = found[df]
+          var info = { id: fnode.id, name: fnode.name, type: fnode.type, parent: fnode.parent ? fnode.parent.name : null }
+          if (sourceOf(fnode) && !isOriginal(fnode)) copyList.push(info)
+          else {
+            info.edited = editedSinceImport(fnode)
+            orig.push(info)
+          }
+        }
+        plan.push({ source: roots[dr].id, name: roots[dr].name, action: orig.length === 1 ? 'ganti' : orig.length > 1 ? 'ganti satu, hapus kembaran' : opts.onlyExisting ? 'lewati (belum ada di Figma)' : 'impor baru', targets: orig, copies: copyList })
+      }
+      return { dryRun: true, plan: plan, created: [], removed: [], copiesLeft: [], editedSkipped: [], nodes: 0, penNodes: 0, lostNodes: 0, fonts: [], warnings: [], page: { id: page.id, name: page.name } }
+    }
+
     // Font: muat semua sekali di awal
     var available = await figma.listAvailableFontsAsync()
     ctx.fontBook = new FontBook(available, opts.fallbackFamily)
@@ -888,6 +988,7 @@ var PenBuilder = (function () {
     var removed = []
     var copies = []
     var edited = []
+    var notFound = []
     var fixedOld = null
     if (opts.mode === 'replace') {
       if (roots.length !== 1) throw new Error('Mode replace hanya untuk satu node.')
@@ -953,6 +1054,11 @@ var PenBuilder = (function () {
           hits = [keep]
         }
         old = hits.length === 1 ? hits[0] : null
+        // Hanya mengganti yang sudah ada di Figma: node pen yang belum punya pasangan dilewati, tidak diimpor baru.
+        if (!old && opts.onlyExisting) {
+          notFound.push({ source: root.id, name: root.name })
+          continue
+        }
         // Hasil impor yang isinya sudah diubah di Figma tidak ditimpa, kecuali diminta.
         if (old && opts.overwriteEdited !== true && editedSinceImport(old)) {
           edited.push({ id: old.id, name: old.name, source: root.id })
@@ -984,14 +1090,25 @@ var PenBuilder = (function () {
         throw new Error('Impor "' + (root.name || root.id) + '" gagal: ' + e.message)
       }
       if (!made) continue
+      var inPlace = false
       if (old) {
-        var idx = old.parent.children.indexOf(old)
-        old.parent.insertChild(idx, made)
-        made.x = old.x
-        made.y = old.y
-        if (opts.keepName !== false) made.name = old.name
         var replacedId = old.id
-        old.remove()
+        if (opts.inPlace !== false && canAdopt(old, made)) {
+          // Ganti isi di tempat: node lama (dan layar di dalam section) tetap dipakai, jadi id dan tautan Figma ke
+          // section atau layar itu tidak berubah. Hasil bangun baru hanya jadi sumber isi, lalu dibuang.
+          adopt(old, made)
+          if (opts.keepName === false) old.name = made.name
+          made.remove()
+          made = old
+          inPlace = true
+        } else {
+          var idx = old.parent.children.indexOf(old)
+          old.parent.insertChild(idx, made)
+          made.x = old.x
+          made.y = old.y
+          if (opts.keepName !== false) made.name = old.name
+          old.remove()
+        }
       } else if (opts.positions && opts.positions[root.id]) {
         // Susunan kanvas pen: posisi root dipakai apa adanya
         made.x = (Number(opts.positions[root.id].x) || 0) + posOff.dx
@@ -1012,7 +1129,7 @@ var PenBuilder = (function () {
         }
       }
       var entry = { id: made.id, name: made.name, type: made.type, width: made.width, height: made.height }
-      if (old) entry.replaced = replacedId
+      if (old) { entry.replaced = replacedId; entry.inPlace = inPlace }
       created.push(entry)
     }
 
@@ -1029,7 +1146,8 @@ var PenBuilder = (function () {
     if (removed.length) ctx.warn(removed.length + ' kembaran lama dihapus: ' + removed.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
     if (copies.length) ctx.warn(copies.length + ' salinan buatan orang dibiarkan: ' + copies.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
     if (edited.length) ctx.warn(edited.length + ' hasil impor tidak ditimpa karena isinya sudah diubah di Figma: ' + edited.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', ') + '. Pakai overwriteEdited kalau memang mau ditimpa.')
-    return { created: created, aborted: aborted, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+    if (notFound.length) ctx.warn(notFound.length + ' node pen dilewati karena belum ada pasangannya di Figma (onlyExisting): ' + notFound.map(function (x) { return x.name + ' (' + x.source + ')' }).join(', '))
+    return { created: created, notFound: notFound, aborted: aborted, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
   }
 
   // Geseran supaya susunan pen (posisi items) berada di kanan node lain, rata atas.
