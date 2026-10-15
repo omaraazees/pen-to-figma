@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Server MCP "pen-to-figma": membaca dokumen .pen dari disk lalu menyuruh plugin Figma
 // "Pen to Figma" (terbuka di Figma desktop) membangun layernya. Gratis, tanpa kuota.
+import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -129,6 +130,119 @@ server.registerTool(
   },
 )
 
+// ── Sidik isi pen ─────────────────────────────────────────────────────────
+// Hash isi tiap layar (dan tiap root) dari hasil normalisasi. Posisi dan nama layar itu sendiri tidak ikut, karena
+// keduanya diatur di Figma. Gambar lokal ikut lewat ukuran dan waktu ubah berkasnya.
+function screensOf(root) {
+  const kids = (root.children ?? []).filter((c) => c.type === 'frame')
+  const sectionLike = root.type === 'frame' && root.layout === 'none' && kids.length > 0
+  return sectionLike ? kids : []
+}
+async function contentHash(node, imageStats) {
+  const { x, y, name, penHash, ...rest } = node
+  const json = JSON.stringify(rest, (k, v) => (k === 'penHash' ? undefined : v))
+  const h = crypto.createHash('sha1').update(json)
+  for (const [url, stat] of imageStats) if (json.includes(url)) h.update(url + stat)
+  return h.digest('hex').slice(0, 16)
+}
+async function imageStatsOf(norm) {
+  const out = []
+  for (const url of norm.images ?? []) {
+    try { const st = await fs.stat(url); out.push([url, `${st.size}:${st.mtimeMs}`]) } catch { /* bukan berkas lokal */ }
+  }
+  return out
+}
+async function annotateHashes(norm) {
+  const stats = await imageStatsOf(norm)
+  for (const root of norm.roots) {
+    for (const sc of screensOf(root)) sc.penHash = await contentHash(sc, stats)
+    root.penHash = await contentHash(root, stats)
+  }
+}
+
+async function runImport(args, extra) {
+      const file = expand(args.file)
+      const norm = await normalize(file, args.nodeIds)
+      if (!norm.roots.length) throw new Error(['Tidak ada node yang bisa diimpor.', ...norm.warnings].join('\n'))
+      const fontInfo = await fontReport(fontUsage(norm.roots, args.fontMap))
+      // Sidik isi pen per root dan per layar, disimpan plugin di frame hasil impor, dipakai pen_sync.
+      await annotateHashes(norm)
+      // Uji coba tidak membangun apa pun, jadi ikon dan gambar tidak perlu diambil.
+      const [ic, im] = args.dryRun ? [{ icons: {}, failed: [] }, { images: {}, failed: [] }] : await Promise.all([fetchIcons(norm.icons), readImages(norm.images)])
+      await waitForPlugin()
+      const opts = {
+        mode: args.replaceSelection ? 'replace' : args.mode,
+        replaceNodeId: args.replaceNodeId,
+        replaceSelection: args.replaceSelection,
+        pageId: args.pageId,
+        asSection: args.asSection,
+        keepName: args.keepName,
+        fallbackFamily: args.fallbackFamily,
+        duplicates: args.duplicates,
+        matchByName: args.matchByName,
+        overwriteEdited: args.overwriteEdited,
+        focus: args.focus,
+        inPlace: args.inPlace,
+        dryRun: args.dryRun,
+        onlyExisting: args.onlyExisting,
+        sourceFile: path.basename(file),
+      }
+      if (args.arrange === 'pen' && opts.mode !== 'replace') {
+        // Posisi kanvas hanya ada untuk node level atas; node bersarang tetap berjajar di kanan.
+        const top = (await listFrames(file)).items
+        opts.positions = Object.fromEntries(
+          top.filter((n) => typeof n.x === 'number' && typeof n.y === 'number').map((n) => [n.id, { x: n.x, y: n.y }]),
+        )
+      }
+      // Pilihan baru yang tidak dikenal plugin lama bisa berubah arti (uji coba jadi ganti sungguhan), jadi tolak
+      // kalau plugin di Figma masih memuat kode lama.
+      if (args.dryRun || args.onlyExisting) {
+        const st = await bridge.request('status', { fresh: true }, { timeoutMs: 10000 })
+        const stale = await staleNote(st.build ?? null)
+        if (stale) throw new Error(stale + ' Pilihan dryRun dan onlyExisting butuh plugin versi terbaru.')
+      }
+      if (opts.mode === 'replace' && !opts.replaceNodeId && !opts.replaceSelection) {
+        throw new Error('Mode replace butuh replaceNodeId atau replaceSelection=true.')
+      }
+      const progressToken = extra?._meta?.progressToken
+      const result = await bridge.request(
+        'import',
+        { payload: { roots: norm.roots, icons: ic.icons, images: im.images }, opts },
+        {
+          timeoutMs: LONG_TIMEOUT,
+          onProgress: (m) => {
+            if (progressToken !== undefined) {
+              extra.sendNotification({ method: 'notifications/progress', params: { progressToken, progress: m.nodes } }).catch(() => {})
+            }
+          },
+        },
+      )
+      const warnings = [...norm.warnings]
+      if (ic.failed.length) warnings.push(`Ikon gagal diambil: ${ic.failed.join(', ')}`)
+      if (im.failed.length) warnings.push(`Gambar tidak terbaca: ${im.failed.map((u) => path.basename(u)).join(', ')}`)
+      warnings.push(...(result.warnings ?? []))
+      const stale = await staleNote(result.build ?? null)
+      if (stale) warnings.unshift(stale)
+      if (fontInfo.warning) warnings.unshift(fontInfo.warning)
+      if (result.dryRun) return { dryRun: true, plan: result.plan, page: result.page }
+      return {
+        created: result.created,
+        aborted: result.aborted ?? false,
+        removed: result.removed ?? [],
+        notFound: result.notFound ?? [],
+        copiesLeft: result.copiesLeft ?? [],
+        editedSkipped: result.editedSkipped ?? [],
+        figmaNodesCreated: result.nodes,
+        penNodes: result.penNodes ?? norm.stats.nodes,
+        focused: result.focused ?? false,
+        fonts: fontInfo.fonts,
+        fontsNotInFigma: fontInfo.missing,
+        fontWeightsNotInFigma: fontInfo.missingWeights,
+        page: result.page,
+        warnings,
+      }
+}
+
 server.registerTool(
   'pen_import',
   {
@@ -164,83 +278,98 @@ server.registerTool(
   },
   async (args, extra) => {
     try {
+      return text(await runImport(args, extra))
+    } catch (err) {
+      return fail(err.message)
+    }
+  },
+)
+
+server.registerTool(
+  'pen_sync',
+  {
+    title: 'Impor hanya layar yang berubah',
+    description: [
+      'Membandingkan isi tiap layar di file .pen dengan sidik yang disimpan di frame Figma saat impor terakhir, lalu hanya mengimpor ulang layar yang berubah, di tempat (id frame, posisi, dan nama di Figma tetap).',
+      'Layar yang belum ada di Figma, kembar, atau sudah diubah orang di Figma tidak disentuh dan dilaporkan.',
+      'Frame dari impor sebelum fitur ini belum punya sidik: dianggap berubah, kecuali assumeCurrent=true (sidik dicatat tanpa impor, artinya Figma dianggap sudah sesuai pen).',
+      'Perubahan di luar layar (judul atau caption section) tidak ikut; untuk itu pakai pen_import mode update pada root.',
+    ].join(' '),
+    inputSchema: {
+      file: z.string().describe('Path file .pen, boleh diawali ~/'),
+      nodeIds: z.array(z.string()).optional().describe('Root atau layar pen yang dicek; default semua node level atas'),
+      dryRun: z.boolean().optional().describe('Hanya laporkan apa yang berubah, tanpa impor'),
+      assumeCurrent: z.boolean().optional().describe('Frame tanpa sidik dianggap sudah sesuai pen: sidiknya dicatat, tidak diimpor'),
+      overwriteEdited: z.boolean().optional().describe('Tetap timpa layar yang isinya sudah diubah orang di Figma'),
+      fontMap: z.record(z.string()).optional().describe('Ganti keluarga font saat impor, sama seperti di pen_import'),
+    },
+  },
+  async (args, extra) => {
+    try {
       const file = expand(args.file)
-      const norm = await normalize(file, args.nodeIds)
-      if (!norm.roots.length) return fail(['Tidak ada node yang bisa diimpor.', ...norm.warnings].join('\n'))
-      const fontInfo = await fontReport(fontUsage(norm.roots, args.fontMap))
-      // Uji coba tidak membangun apa pun, jadi ikon dan gambar tidak perlu diambil.
-      const [ic, im] = args.dryRun ? [{ icons: {}, failed: [] }, { images: {}, failed: [] }] : await Promise.all([fetchIcons(norm.icons), readImages(norm.images)])
       await waitForPlugin()
-      const opts = {
-        mode: args.replaceSelection ? 'replace' : args.mode,
-        replaceNodeId: args.replaceNodeId,
-        replaceSelection: args.replaceSelection,
-        pageId: args.pageId,
-        asSection: args.asSection,
-        keepName: args.keepName,
-        fallbackFamily: args.fallbackFamily,
-        duplicates: args.duplicates,
-        matchByName: args.matchByName,
-        overwriteEdited: args.overwriteEdited,
-        focus: args.focus,
-        inPlace: args.inPlace,
-        dryRun: args.dryRun,
-        onlyExisting: args.onlyExisting,
-        sourceFile: path.basename(file),
+      const st = await bridge.request('status', { fresh: true }, { timeoutMs: 10000 })
+      const stale = await staleNote(st.build ?? null)
+      if (stale) return fail(stale + ' pen_sync butuh plugin versi terbaru.')
+
+      const ids = args.nodeIds?.length ? args.nodeIds : (await listFrames(file)).items.map((n) => n.id)
+      const norm = await normalize(file, ids)
+      await annotateHashes(norm)
+      const screens = []
+      for (const root of norm.roots) {
+        const inner = screensOf(root)
+        if (inner.length) inner.forEach((sc) => screens.push({ id: sc.id, name: sc.name, hash: sc.penHash, root }))
+        else screens.push({ id: root.id, name: root.name, hash: root.penHash, root: null })
       }
-      if (args.arrange === 'pen' && opts.mode !== 'replace') {
-        // Posisi kanvas hanya ada untuk node level atas; node bersarang tetap berjajar di kanan.
-        const top = (await listFrames(file)).items
-        opts.positions = Object.fromEntries(
-          top.filter((n) => typeof n.x === 'number' && typeof n.y === 'number').map((n) => [n.id, { x: n.x, y: n.y }]),
-        )
+      const sourceFile = path.basename(file)
+      const look = await bridge.request('lookup', { ids: [...screens.map((x) => x.id), ...norm.roots.map((r) => r.id)], opts: { sourceFile } }, { timeoutMs: LONG_TIMEOUT })
+      const found = look.found ?? {}
+
+      const out = { changed: [], unchanged: 0, stamped: [], notInFigma: [], duplicates: [], editedSkipped: [], outsideScreensChanged: [] }
+      const toStamp = []
+      for (const sc of screens) {
+        const targets = found[sc.id] ?? []
+        if (!targets.length) { out.notInFigma.push({ id: sc.id, name: sc.name }); continue }
+        if (targets.length > 1) { out.duplicates.push({ id: sc.id, name: sc.name, figma: targets.map((t) => t.id) }); continue }
+        const t = targets[0]
+        if (t.penHash === sc.hash) { out.unchanged++; continue }
+        if (t.edited && !args.overwriteEdited) { out.editedSkipped.push({ id: sc.id, name: sc.name, figma: t.id }); continue }
+        if (!t.penHash && args.assumeCurrent) { toStamp.push({ id: t.id, penHash: sc.hash }); out.stamped.push({ id: sc.id, name: sc.name, figma: t.id }); continue }
+        out.changed.push({ id: sc.id, name: sc.name, figma: t.id, reason: t.penHash ? 'isi berubah' : 'belum ada sidik' })
       }
-      // Pilihan baru yang tidak dikenal plugin lama bisa berubah arti (uji coba jadi ganti sungguhan), jadi tolak
-      // kalau plugin di Figma masih memuat kode lama.
-      if (args.dryRun || args.onlyExisting) {
-        const st = await bridge.request('status', { fresh: true }, { timeoutMs: 10000 })
-        const stale = await staleNote(st.build ?? null)
-        if (stale) return fail(stale + ' Pilihan dryRun dan onlyExisting butuh plugin versi terbaru.')
+      // Root yang berupa section: kalau sidik root berubah tapi tidak ada layar yang berubah, yang berubah ada di
+      // luar layar (judul, caption) dan tidak disinkronkan di sini.
+      for (const root of norm.roots) {
+        if (!screensOf(root).length) continue
+        const t = (found[root.id] ?? [])[0]
+        const anyScreen = screensOf(root).some((sc) => out.changed.some((c) => c.id === sc.id))
+        if (t && t.penHash && t.penHash !== root.penHash && !anyScreen) out.outsideScreensChanged.push({ id: root.id, name: root.name, figma: t.id })
       }
-      if (opts.mode === 'replace' && !opts.replaceNodeId && !opts.replaceSelection) {
-        return fail('Mode replace butuh replaceNodeId atau replaceSelection=true.')
+      if (args.dryRun) return text({ dryRun: true, ...out, page: look.page })
+
+      if (toStamp.length) await bridge.request('stamp', { items: toStamp }, { timeoutMs: LONG_TIMEOUT })
+      let imported = null
+      if (out.changed.length) {
+        imported = await runImport({
+          file: args.file, nodeIds: out.changed.map((c) => c.id), mode: 'update', onlyExisting: true, focus: false,
+          overwriteEdited: args.overwriteEdited, fontMap: args.fontMap,
+        }, extra)
       }
-      const progressToken = extra?._meta?.progressToken
-      const result = await bridge.request(
-        'import',
-        { payload: { roots: norm.roots, icons: ic.icons, images: im.images }, opts },
-        {
-          timeoutMs: LONG_TIMEOUT,
-          onProgress: (m) => {
-            if (progressToken !== undefined) {
-              extra.sendNotification({ method: 'notifications/progress', params: { progressToken, progress: m.nodes } }).catch(() => {})
-            }
-          },
-        },
-      )
-      const warnings = [...norm.warnings]
-      if (ic.failed.length) warnings.push(`Ikon gagal diambil: ${ic.failed.join(', ')}`)
-      if (im.failed.length) warnings.push(`Gambar tidak terbaca: ${im.failed.map((u) => path.basename(u)).join(', ')}`)
-      warnings.push(...(result.warnings ?? []))
-      const stale = await staleNote(result.build ?? null)
-      if (stale) warnings.unshift(stale)
-      if (fontInfo.warning) warnings.unshift(fontInfo.warning)
-      if (result.dryRun) return text({ dryRun: true, plan: result.plan, page: result.page })
+      // Root yang semua layarnya kini sesuai: catat sidik root supaya sinkron berikutnya bisa melewatinya sekaligus.
+      const rootStamp = []
+      for (const root of norm.roots) {
+        const inner = screensOf(root)
+        const t = (found[root.id] ?? [])[0]
+        if (!inner.length || !t) continue
+        const allOk = inner.every((sc) => !out.notInFigma.some((x) => x.id === sc.id) && !out.duplicates.some((x) => x.id === sc.id) && !out.editedSkipped.some((x) => x.id === sc.id))
+        if (allOk && !out.outsideScreensChanged.some((x) => x.id === root.id)) rootStamp.push({ id: t.id, penHash: root.penHash })
+      }
+      if (rootStamp.length) await bridge.request('stamp', { items: rootStamp }, { timeoutMs: LONG_TIMEOUT })
       return text({
-        created: result.created,
-        aborted: result.aborted ?? false,
-        removed: result.removed ?? [],
-        notFound: result.notFound ?? [],
-        copiesLeft: result.copiesLeft ?? [],
-        editedSkipped: result.editedSkipped ?? [],
-        figmaNodesCreated: result.nodes,
-        penNodes: result.penNodes ?? norm.stats.nodes,
-        focused: result.focused ?? false,
-        fonts: fontInfo.fonts,
-        fontsNotInFigma: fontInfo.missing,
-        fontWeightsNotInFigma: fontInfo.missingWeights,
-        page: result.page,
-        warnings,
+        ...out,
+        imported: imported ? { created: imported.created.length, figmaNodesCreated: imported.figmaNodesCreated, notFound: imported.notFound, editedSkipped: imported.editedSkipped } : null,
+        warnings: imported?.warnings ?? [],
+        page: look.page,
       })
     } catch (err) {
       return fail(err.message)

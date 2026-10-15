@@ -37,6 +37,7 @@ Tool yang tersedia untuk Claude:
 | Tool | Fungsi |
 |---|---|
 | `pen_list` | Daftar node di file `.pen` (id, nama, ukuran). Tidak butuh plugin. |
+| `pen_sync` | Impor hanya layar yang isinya berubah sejak impor terakhir, di tempat. `dryRun` untuk melihat daftarnya dulu. |
 | `pen_fonts` | Cek font yang dipakai node `.pen` dan apakah tersedia di Figma untuk semua orang. Tidak butuh plugin. |
 | `pen_import` | Impor node ke Figma. Mode `new` (ditaruh di kanan isi page, jarak 600, atau di posisi kanvas pen dengan `arrange: "pen"`) atau `replace` (ganti node tertentu atau yang sedang dipilih, posisi dan nama lama dipertahankan), atau `update` (tiap node mencari padanannya sendiri di page lalu diganti di tempat; yang belum ada jadi impor baru; kalau ada kembaran dari impor lama, satu diganti dan sisanya dihapus). |
 | `pen_figma_arrange` | Rapikan: pindahkan hasil impor di page ke posisi yang sama dengan kanvas pen. Kalau page berisi desain lain, susunan otomatis ditaruh di kanannya supaya tidak menimpa. Hanya posisi yang berubah. |
@@ -76,6 +77,19 @@ Kalau susunan section diatur di Figma dan tautan ke layar harus tetap hidup, kir
 - `dryRun: true` menunjukkan dulu frame Figma mana yang akan diganti untuk tiap layar, tanpa mengubah file.
 - Frame tanpa penanda (dibuat sebelum penanda ada atau lewat alat lain) diganti dengan `mode: "replace"` dan
   `replaceNodeId`. Sesudah itu frame itu berpenanda dan ikut cara di atas.
+
+## Impor hanya yang berubah (`pen_sync`)
+
+- Tiap impor menyimpan sidik isi pen (hash) di frame layar dan section hasil impor.
+- `pen_sync` menghitung sidik layar di file `.pen` sekarang, membandingkannya dengan yang tersimpan di Figma, lalu
+  hanya mengimpor ulang layar yang berbeda, di tempat (id, posisi, nama di Figma tetap). Layar lain tidak disentuh.
+- Posisi dan nama layar di pen tidak ikut sidik, karena keduanya diatur di Figma. Gambar lokal ikut lewat ukuran
+  dan waktu ubah berkas.
+- Frame dari impor sebelum fitur ini belum punya sidik dan dianggap berubah. `assumeCurrent: true` mencatat sidik
+  tanpa mengimpor, untuk kalau Figma memang sudah sesuai pen.
+- Yang tidak disinkronkan: layar yang belum ada di Figma (`notInFigma`), kembar (`duplicates`), yang diubah orang
+  (`editedSkipped`, kecuali `overwriteEdited`), dan perubahan di luar layar seperti judul section
+  (`outsideScreensChanged`).
 
 ## Font
 

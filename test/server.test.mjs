@@ -27,6 +27,15 @@ async function startClient() {
   return client
 }
 
+const BUILD = (await import('node:fs')).readFileSync(path.join(here, '..', 'plugin', 'code.js'), 'utf8').match(/PEN_BUILD = '([0-9a-f]+)'/)[1]
+const hashes = new Map()
+function remember(roots) {
+  for (const r of roots) {
+    if (r.penHash) hashes.set(r.id, r.penHash)
+    for (const c of r.children ?? []) if (c.penHash) hashes.set(c.id, c.penHash)
+  }
+}
+
 function fakePlugin(received) {
   return new Promise((resolve, reject) => {
     const tryConnect = (n) => {
@@ -40,13 +49,19 @@ function fakePlugin(received) {
         const msg = JSON.parse(data.toString())
         received.push(msg)
         if (msg.action === 'status') {
-          ws.send(JSON.stringify({ type: 'response', id: msg.id, ok: true, result: { file: 'Untitled', page: { id: '0:1', name: 'Page 1' }, selection: [] } }))
+          ws.send(JSON.stringify({ type: 'response', id: msg.id, ok: true, result: { file: 'Untitled', page: { id: '0:1', name: 'Page 1' }, selection: [], build: BUILD } }))
+        } else if (msg.action === 'lookup') {
+          const found = Object.fromEntries(msg.ids.map((id) => [id, hashes.has(id) ? [{ id: '9:' + id, name: id, penHash: hashes.get(id), edited: false }] : []]))
+          ws.send(JSON.stringify({ type: 'response', id: msg.id, ok: true, result: { found, page: { id: '0:1', name: 'Page 1' } } }))
+        } else if (msg.action === 'stamp') {
+          ws.send(JSON.stringify({ type: 'response', id: msg.id, ok: true, result: { stamped: msg.items.map((i) => i.id) } }))
         } else if (msg.action === 'arrange') {
           ws.send(JSON.stringify({
             type: 'response', id: msg.id, ok: true,
             result: { moved: msg.items.map((i) => ({ id: '9:9', name: i.name, x: i.x, y: i.y })), skipped: [], notInFigma: [], page: { id: '0:1', name: 'Page 1' } },
           }))
         } else if (msg.action === 'import') {
+          remember(msg.payload.roots)
           ws.send(JSON.stringify({ type: 'progress', id: msg.id, nodes: 5 }))
           ws.send(JSON.stringify({
             type: 'response', id: msg.id, ok: true,
@@ -69,7 +84,7 @@ test('leader, follower, dan plugin palsu', async () => {
     plugin = await fakePlugin(received)
     follower = await startClient()
     const tools = await leader.listTools()
-    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_arrange', 'pen_figma_focus', 'pen_figma_status', 'pen_fonts', 'pen_import', 'pen_list'])
+    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_arrange', 'pen_figma_focus', 'pen_figma_status', 'pen_fonts', 'pen_import', 'pen_list', 'pen_sync'])
 
     const list = parse(await follower.callTool({ name: 'pen_list', arguments: { file: fixture } }))
     assert.equal(list.items[0].id, 'ROOT1')
@@ -77,8 +92,7 @@ test('leader, follower, dan plugin palsu', async () => {
     const st = await leader.callTool({ name: 'pen_figma_status', arguments: {} })
     assert.ok(!st.isError, st.content[0].text)
     assert.equal(parse(st).file, 'Untitled')
-    // Plugin palsu tidak melaporkan build, jadi server menandainya sebagai kode lama
-    assert.equal(parse(st).pluginStale, true)
+    assert.equal(parse(st).pluginStale, undefined)
 
     // Impor lewat follower (diteruskan leader ke plugin)
     const imp = await follower.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'] } })
@@ -116,6 +130,28 @@ test('leader, follower, dan plugin palsu', async () => {
     assert.deepEqual(parse(mapped).fontsNotInFigma, [])
     const sentTexts = JSON.stringify(received.filter((m) => m.action === 'import').pop().payload.roots)
     assert.ok(!sentTexts.includes('Inter Tight'))
+
+    // pen_sync: belum pernah diimpor (plugin palsu belum punya sidik untuk layar) lalu sesudah impor tidak ada yang berubah
+    hashes.clear()
+    let sync = parse(await follower.callTool({ name: 'pen_sync', arguments: { file: fixture, nodeIds: ['ROOT1'], dryRun: true } }))
+    assert.deepEqual(sync.notInFigma.map((x) => x.id), ['SCR'])
+    await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'] } })
+    sync = parse(await follower.callTool({ name: 'pen_sync', arguments: { file: fixture, nodeIds: ['ROOT1'], dryRun: true } }))
+    assert.equal(sync.unchanged, 1)
+    assert.equal(sync.changed.length, 0)
+    // Sidik layar sama, entah layar diimpor sebagai bagian section atau sendirian
+    const viaSection = hashes.get('SCR')
+    await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['SCR'] } })
+    assert.equal(hashes.get('SCR'), viaSection)
+    // Sidik berubah: layar itu saja yang diimpor
+    hashes.set('SCR', 'beda')
+    const importsBefore = received.filter((m) => m.action === 'import').length
+    sync = parse(await follower.callTool({ name: 'pen_sync', arguments: { file: fixture, nodeIds: ['ROOT1'] } }))
+    assert.deepEqual(sync.changed.map((x) => x.id), ['SCR'])
+    const last = received.filter((m) => m.action === 'import')
+    assert.equal(last.length, importsBefore + 1)
+    assert.deepEqual(last.at(-1).payload.roots.map((r) => r.id), ['SCR'])
+    assert.equal(last.at(-1).opts.onlyExisting, true)
 
     // Mode update diteruskan apa adanya; pencarian padanan dikerjakan plugin
     const upd = await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'], mode: 'update' } })

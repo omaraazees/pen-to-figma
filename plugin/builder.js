@@ -787,6 +787,8 @@ var PenBuilder = (function () {
       if (oc && !kept[oc.id] && oc.type === nc.type && nc.type === 'FRAME') {
         adoptFrame(oc, nc)
         oc.name = nc.name
+        // Sidik isi pen ikut pindah dari hasil bangun baru ke layar lama.
+        try { oc.setPluginData('penHash', nc.getPluginData('penHash') || '') } catch (e) {}
         old.appendChild(oc)
         oc.x = nc.x
         oc.y = nc.y
@@ -920,7 +922,10 @@ var PenBuilder = (function () {
       var kids = root.children || []
       for (var i = 0; i < kids.length; i++) {
         var kid = await tryCreate(kids[i], sec, false, ctx)
-        if (kid) markSource(kid, kids[i].id, ctx.opts.sourceFile)
+        if (kid) {
+          markSource(kid, kids[i].id, ctx.opts.sourceFile)
+          if (kids[i].penHash) try { kid.setPluginData('penHash', String(kids[i].penHash)) } catch (e) {}
+        }
       }
       return sec
     }
@@ -1118,6 +1123,7 @@ var PenBuilder = (function () {
       }
       markSource(made, root.id, opts.sourceFile)
       stampFingerprint(made)
+      try { made.setPluginData('penHash', root.penHash ? String(root.penHash) : '') } catch (e) {}
       // Layar di dalam section diganti: sidik isi section induknya ikut diperbarui, supaya tidak terbaca diubah orang.
       if (old) {
         for (var up = made.parent; up && up.type !== 'PAGE' && up.type !== 'DOCUMENT'; up = up.parent) {
@@ -1219,5 +1225,35 @@ var PenBuilder = (function () {
     return { moved: moved, skipped: skipped, notInFigma: unmatched, offset: { x: dx, y: dy, auto: auto && others.length > 0 }, otherNodes: others.length, page: { id: page.id, name: page.name } }
   }
 
-  return { build: build, arrange: arrange, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
+  /** Hasil impor asli untuk tiap id node pen: id, nama, induk, sidik isi pen, dan apakah sudah diubah orang. */
+  async function lookup(ids, opts) {
+    opts = opts || {}
+    var page = figma.currentPage
+    var index = indexMarked(page)
+    var found = {}
+    for (var i = 0; i < ids.length; i++) {
+      var list = (index[String(ids[i])] || []).filter(function (n) { return !n.removed && sameFile(n, opts.sourceFile) && isOriginal(n) })
+      found[ids[i]] = list.map(function (n) {
+        var h = ''
+        try { h = n.getPluginData('penHash') || '' } catch (e) {}
+        return { id: n.id, name: n.name, parent: n.parent ? n.parent.name : null, penHash: h, edited: editedSinceImport(n) }
+      })
+    }
+    return { found: found, page: { id: page.id, name: page.name } }
+  }
+
+  /** Mencatat sidik isi pen pada node yang sudah ada tanpa mengimpor (Figma dianggap sudah sesuai). */
+  async function stamp(items) {
+    var done = []
+    for (var i = 0; i < items.length; i++) {
+      var n = await figma.getNodeByIdAsync(items[i].id)
+      if (!n) continue
+      try { n.setPluginData('penHash', String(items[i].penHash || '')) } catch (e) { continue }
+      if (!n.getPluginData('contentPrint')) stampFingerprint(n)
+      done.push(n.id)
+    }
+    return { stamped: done }
+  }
+
+  return { build: build, arrange: arrange, lookup: lookup, stamp: stamp, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
 })()

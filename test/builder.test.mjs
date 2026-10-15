@@ -103,6 +103,19 @@ test('builder: impor baru, update, salinan, suntingan, kembaran, rapikan', async
   assert.ok(page.children.includes(copy))
   assert.equal(page.children.length, 2)
 
+  // Sidik isi pen tercatat di section dan layar, terbaca lewat lookup, dan bisa dicatat tanpa impor (stamp)
+  const pl = await payload()
+  pl.roots[0].penHash = 'h-root'
+  const scr = pl.roots[0].children.find((c) => c.type === 'frame')
+  scr.penHash = 'h-scr'
+  await ctx.PB.build(pl, { sourceFile: 'demo.pen', mode: 'update', overwriteEdited: true })
+  let lk = await ctx.PB.lookup(['ROOT1', scr.id], { sourceFile: 'demo.pen' })
+  assert.equal(lk.found.ROOT1[0].penHash, 'h-root')
+  assert.equal(lk.found[scr.id][0].penHash, 'h-scr')
+  await ctx.PB.stamp([{ id: lk.found[scr.id][0].id, penHash: 'h-baru' }])
+  lk = await ctx.PB.lookup([scr.id], { sourceFile: 'demo.pen' })
+  assert.equal(lk.found[scr.id][0].penHash, 'h-baru')
+
   // Rapikan: hanya hasil impor asli yang dipindah, salinan dihitung sebagai desain lain.
   const copyPos = [copy.x, copy.y]
   const a = await ctx.PB.arrange([{ id: 'ROOT1', name: 'Template - Demo', x: 5000, y: 200 }], { sourceFile: 'demo.pen' })

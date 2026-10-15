@@ -72,6 +72,10 @@ async function handle(msg) {
       result = await PenBuilder.arrange(msg.items || [], aopts)
       result.focused = aopts.focus === true && result.moved.length > 0
       if (result.focused) await focusOn(result.moved.map(function (m) { return m.id }))
+    } else if (msg.action === 'lookup') {
+      result = await PenBuilder.lookup(msg.ids || [], msg.opts || {})
+    } else if (msg.action === 'stamp') {
+      result = await PenBuilder.stamp(msg.items || [])
     } else if (msg.action === 'focus') {
       var node = await figma.getNodeByIdAsync(msg.nodeId)
       if (!node) throw new Error('Node ' + msg.nodeId + ' tidak ditemukan.')
