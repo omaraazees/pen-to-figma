@@ -2,6 +2,14 @@
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
 var PenBuilder = (function () {
+  // Simpanan selama plugin terbuka, dipakai ulang antar impor: daftar font yang tersedia, font yang sudah dimuat,
+  // dan hash gambar Figma per isi gambar.
+  var FONT_LIST = null
+  var LOADED_FONTS = {}
+  var IMAGE_CACHE = {}
+  // Subpohon yang sudah dibangun dalam satu sesi impor: bagian identik berikutnya cukup disalin (clone).
+  var SUBTREES = { session: null, map: {}, score: {} }
+  function now() { return Date.now() }
   var WEIGHT_NAMES = {
     100: ['thin', 'hairline'],
     200: ['extralight', 'ultralight'],
@@ -232,6 +240,7 @@ var PenBuilder = (function () {
 
   function applyStroke(node, pn, ctx) {
     if (!('strokes' in node)) return
+    if (pn.stroke === undefined && pn.strokeWidth === undefined) return
     var strokeFill = pn.stroke
     var width = pn.strokeWidth
     var align = pn.strokeAlignment
@@ -319,6 +328,8 @@ var PenBuilder = (function () {
     this.hashes = {}
     this.made = 0
     this.lost = 0
+    this.timing = {}
+    this.iconTemplates = {}
     this.fontUse = {}
     this.existing = null
     this.fontBook = null
@@ -328,10 +339,19 @@ var PenBuilder = (function () {
   Ctx.prototype.count = function (m) { this.counts[m] = (this.counts[m] || 0) + 1 }
   Ctx.prototype.imageHash = function (url) {
     if (this.hashes[url] !== undefined) return this.hashes[url]
+    // Gambar yang sudah dibuat di sesi plugin ini (isi berkas sama) dipakai ulang lewat hash-nya, jadi server tidak
+    // perlu mengirim byte-nya lagi.
+    var key = this.payload.imageKeys && this.payload.imageKeys[url]
+    if (key && IMAGE_CACHE[key]) {
+      var known = null
+      try { known = figma.getImageByHash(IMAGE_CACHE[key]) } catch (e) {}
+      if (known) { this.hashes[url] = IMAGE_CACHE[key]; return IMAGE_CACHE[key] }
+    }
     var bytes = this.payload.images && this.payload.images[url]
     var hash = null
     if (bytes) {
       try { hash = figma.createImage(bytes).hash } catch (e) { this.warn('createImage gagal (' + url + '): ' + e.message) }
+      if (hash && key) IMAGE_CACHE[key] = hash
     }
     this.hashes[url] = hash
     return hash
@@ -354,10 +374,112 @@ var PenBuilder = (function () {
   }
   // Membuat satu node beserta isinya. Kalau gagal atau dilewati, jumlah node pen yang tidak menjadi layer dicatat,
   // supaya selisih antara jumlah node pen dan layer Figma selalu bisa dijelaskan di hasil impor.
+  // ── Salin subpohon identik ────────────────────────────────────────────
+  function fnv(str, seed) {
+    var h = seed >>> 0
+    for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0 }
+    return h >>> 0
+  }
+  // Kunci isi subpohon: properti node sendiri tanpa id dan posisinya sendiri, ditambah tiap anak berupa kunci anak
+  // itu beserta posisi anak di dalam node ini. Posisi akar tidak ikut, karena itu diatur oleh tempat salinan.
+  function subtreeKey(pn) {
+    if (pn.__k) return pn.__k
+    var own = {}
+    for (var k in pn) if (k !== 'children' && k !== 'id' && k !== 'x' && k !== 'y' && k !== 'penHash' && k.charAt(0) !== '_') own[k] = pn[k]
+    var kids = pn.children || []
+    var parts = [JSON.stringify(own)]
+    var size = 1
+    for (var i = 0; i < kids.length; i++) {
+      parts.push(subtreeKey(kids[i]) + '@' + (kids[i].x === undefined ? '' : kids[i].x) + ',' + (kids[i].y === undefined ? '' : kids[i].y))
+      size += kids[i].__n || 1
+    }
+    var str = parts.join('|')
+    pn.__n = size
+    pn.__k = fnv(str, 2166136261).toString(36) + fnv(str, 3339675911).toString(36) + ':' + size
+    return pn.__k
+  }
+  var CLONE_MIN = 4
+  function cloneable(pn) {
+    return pn.type === 'frame' && !pn.rotation && !pn.flipX && !pn.flipY && (pn.children || []).length > 0
+  }
+
+  async function placeClone(rec, pn, parent, parentAuto, ctx) {
+    var tpl = rec.node
+    var node = tpl.clone()
+    var absolute = parentAuto && pn.layoutPosition === 'absolute'
+    var inFlow = parentAuto && !absolute
+    var w = sizeOf(pn, 'w'), h = sizeOf(pn, 'h'), auto = hasLayout(pn)
+    // Salinan dipindah dulu ke page (bukan induk auto layout), lalu ukuran akarnya dihitung ulang seperti saat
+    // dibangun, karena templat bisa sudah diregangkan (FILL) di tempat asalnya.
+    figma.currentPage.appendChild(node)
+    if ('layoutSizingHorizontal' in node && auto) {
+      try { node.layoutSizingHorizontal = 'FIXED'; node.layoutSizingVertical = 'FIXED' } catch (e) {}
+    }
+    node.resize(Math.max(0.01, initialDim(w, 100)), Math.max(0.01, initialDim(h, 100)))
+    applyFrameSizing(node, pn, w, h, auto, inFlow, ctx)
+    parent.appendChild(node)
+    var n = pn.__n || countTree(pn)
+    var before = ctx.made
+    ctx.made += n
+    if (Math.floor(ctx.made / 200) !== Math.floor(before / 200)) ctx.onProgress(ctx.made)
+    if (Math.floor(ctx.made / 250) !== Math.floor(before / 250)) {
+      await new Promise(function (r) { setTimeout(r, 0) })
+      if (ctx.opts.deadline && Date.now() > ctx.opts.deadline) {
+        var stop = new Error('tenggat lewat')
+        stop.penAbort = true
+        throw stop
+      }
+    }
+    if (absolute) node.layoutPositioning = 'ABSOLUTE'
+    if (inFlow) applyFrameFill(node, pn, w, h, auto)
+    if (!inFlow) {
+      node.x = Number(pn.x) || 0
+      node.y = Number(pn.y) || 0
+    }
+    if (pn.layoutPosition !== 'absolute' && parentAuto && pn.alignSelf === 'stretch' && 'layoutAlign' in node) node.layoutAlign = 'STRETCH'
+    // Salinan hanya sah kalau ukurannya sama dengan templat saat templat dibangun (dan templat belum berubah ukuran).
+    // Isi yang mengikuti lebar (teks terlipat, frame tanpa auto layout yang ukurannya dihitung saat dibangun) baru
+    // dijamin sama kalau lebarnya sama. Kalau beda, salinan dibuang dan bagian ini dibangun normal.
+    var tol = 0.01
+    if (ctx.opts.cloneCheck !== false && (Math.abs(node.width - rec.w) > tol || Math.abs(node.height - rec.h) > tol || Math.abs(tpl.width - rec.w) > tol || Math.abs(tpl.height - rec.h) > tol)) {
+      node.remove()
+      ctx.made -= n
+      ctx.cloneRejected = (ctx.cloneRejected || 0) + 1
+      return null
+    }
+    ctx.cloned = (ctx.cloned || 0) + n
+    return node
+  }
+
   async function tryCreate(pn, parent, parentAuto, ctx) {
     var before = ctx.made, out = null
     try {
-      out = await createNode(pn, parent, parentAuto, ctx)
+      var ckey = null
+      if (ctx.opts.cloneRepeats !== false && cloneable(pn)) {
+        var key = subtreeKey(pn)
+        if ((pn.__n || 1) >= CLONE_MIN) {
+          ckey = key + '|' + (parentAuto ? 1 : 0) + (pn.layoutPosition === 'absolute' ? 1 : 0)
+          // Bagian yang ukurannya mengikuti induk (fill) disimpan per ukuran induk, supaya salinan diambil dari templat
+          // yang dibangun dalam konteks selebar yang sama (desktop, tablet, dan mobile punya templat masing-masing).
+          var fw = parseSize(pn.width), fh = parseSize(pn.height)
+          if (fw && fw.kind === 'fill') ckey += '|pw' + Math.round(parent.width)
+          if (fh && fh.kind === 'fill') ckey += '|ph' + Math.round(parent.height)
+          var rec = SUBTREES.map[ckey]
+          // Bagian yang salinannya sudah dua kali ditolak tanpa pernah diterima tidak dicoba lagi: membangunnya
+          // langsung lebih murah daripada menyalin lalu membuang.
+          var score = SUBTREES.score[ckey] || 0
+          if (rec && !rec.node.removed && score > -2) {
+            try { out = await placeClone(rec, pn, parent, parentAuto, ctx) } catch (e) {
+              if (e && e.penAbort) throw e
+              out = null
+            }
+            SUBTREES.score[ckey] = out ? Math.max(score, 0) + 1 : score - 1
+            if (out) ckey = null
+          }
+        }
+      }
+      if (!out) out = await createNode(pn, parent, parentAuto, ctx)
+      if (out && ckey && (!SUBTREES.map[ckey] || SUBTREES.map[ckey].node.removed)) SUBTREES.map[ckey] = { node: out, w: out.width, h: out.height }
     } catch (e) {
       if (e && e.penAbort) throw e
       ctx.warn('Node ' + (pn && pn.id) + ' gagal: ' + e.message)
@@ -383,20 +505,18 @@ var PenBuilder = (function () {
       return null
     }
     if (!node) return null
-    parent.appendChild(node)
-    ctx.made++
-    if (ctx.made % 200 === 0) ctx.onProgress(ctx.made)
-    if (ctx.made % 250 === 0) {
-      await new Promise(function (r) { setTimeout(r, 0) })
-      if (ctx.opts.deadline && Date.now() > ctx.opts.deadline) {
-        var stop = new Error('tenggat lewat')
-        stop.penAbort = true
-        throw stop
-      }
+    // Layer diatur lengkap (termasuk anak-anaknya) selagi belum dipasang ke induk, baru dipasang di akhir.
+    try {
+      return await configureNode(node, pn, parent, parentAuto, ctx)
+    } catch (e) {
+      try { if (!node.removed && node.parent !== parent) node.remove() } catch (e2) {}
+      throw e
     }
+  }
 
+  async function configureNode(node, pn, parent, parentAuto, ctx) {
+    var t = pn.type
     var absolute = parentAuto && pn.layoutPosition === 'absolute'
-    if (absolute) node.layoutPositioning = 'ABSOLUTE'
     var inFlow = parentAuto && !absolute
 
     if (pn.name) node.name = String(pn.name)
@@ -449,9 +569,24 @@ var PenBuilder = (function () {
       var fw = initialDim(w, 0), fh = initialDim(h, 0)
       if (t === 'line') node.resize(Math.max(0.01, fw), 0)
       else node.resize(Math.max(0.01, fw), Math.max(0.01, fh))
-      if (inFlow) applyFlowSizing(node, w, h)
-    } else if (t !== 'text') {
-      if (inFlow) applyFlowSizing(node, w, h)
+    }
+
+    parent.appendChild(node)
+    ctx.made++
+    if (ctx.made % 200 === 0) ctx.onProgress(ctx.made)
+    if (ctx.made % 250 === 0) {
+      await new Promise(function (r) { setTimeout(r, 0) })
+      if (ctx.opts.deadline && Date.now() > ctx.opts.deadline) {
+        var stop = new Error('tenggat lewat')
+        stop.penAbort = true
+        throw stop
+      }
+    }
+    if (absolute) node.layoutPositioning = 'ABSOLUTE'
+    if (inFlow) {
+      if (t === 'frame') applyFrameFill(node, pn, w, h, hasLayout(pn))
+      else if (t === 'text') applyTextFill(node, pn)
+      else applyFlowSizing(node, w, h)
     }
 
     if (!inFlow) {
@@ -514,16 +649,32 @@ var PenBuilder = (function () {
       var nw = ws.kind === 'fixed' ? ws.value : ws.kind === 'fit' ? (bw !== null ? bw : initialDim(ws, node.width)) : initialDim(ws, node.width)
       var nh = hs.kind === 'fixed' ? hs.value : hs.kind === 'fit' ? (bh !== null ? bh : initialDim(hs, node.height)) : initialDim(hs, node.height)
       node.resize(Math.max(0.01, nw), Math.max(0.01, nh))
-      if (inFlow) applyFlowSizing(node, ws, hs)
       return
     }
     var setAxis = function (s, prop) {
       if (s.kind === 'fixed') node[prop] = 'FIXED'
       else if (s.kind === 'fit') node[prop] = 'HUG'
-      else if (s.kind === 'fill') node[prop] = inFlow ? 'FILL' : (s.fallback !== null ? 'FIXED' : 'HUG')
+      else if (s.kind === 'fill' && !inFlow) node[prop] = s.fallback !== null ? 'FIXED' : 'HUG'
     }
     setAxis(ws, 'layoutSizingHorizontal')
     setAxis(hs, 'layoutSizingVertical')
+  }
+  function applyFrameFill(node, pn, w, h, auto) {
+    var ws = w || { kind: 'fit', fallback: null }
+    var hs = h || { kind: 'fit', fallback: null }
+    if (!auto) { applyFlowSizing(node, ws, hs); return }
+    if (ws.kind === 'fill') node.layoutSizingHorizontal = 'FILL'
+    if (hs.kind === 'fill') node.layoutSizingVertical = 'FILL'
+  }
+  function applyTextFill(node, pn) {
+    var growth = pn.textGrowth || 'auto'
+    if (growth === 'auto') return
+    var w = parseSize(pn.width), h = parseSize(pn.height)
+    if (w && w.kind === 'fill') {
+      node.layoutSizingHorizontal = 'FILL'
+      if (growth === 'fixed-width') node.textAutoResize = 'HEIGHT'
+    }
+    if (h && h.kind === 'fill' && growth !== 'fixed-width') node.layoutSizingVertical = 'FILL'
   }
 
   function applyArc(node, pn) {
@@ -568,8 +719,6 @@ var PenBuilder = (function () {
     else if (pn.textTransform === 'lowercase') node.textCase = 'LOWER'
     else if (pn.textTransform === 'capitalize') node.textCase = 'TITLE'
 
-    var parentAuto = node.parent && 'layoutMode' in node.parent && node.parent.layoutMode !== 'NONE'
-    var inFlow = parentAuto && pn.layoutPosition !== 'absolute'
     var growth = pn.textGrowth || 'auto'
     var w = parseSize(pn.width), h = parseSize(pn.height)
     if (growth === 'auto') {
@@ -581,11 +730,6 @@ var PenBuilder = (function () {
     node.resize(Math.max(1, fw), Math.max(1, fh))
     if (growth === 'fixed-width') node.textAutoResize = 'HEIGHT'
     else node.textAutoResize = 'NONE'
-    if (inFlow && w && w.kind === 'fill') {
-      node.layoutSizingHorizontal = 'FILL'
-      if (growth === 'fixed-width') node.textAutoResize = 'HEIGHT'
-    }
-    if (inFlow && h && h.kind === 'fill' && growth !== 'fixed-width') node.layoutSizingVertical = 'FILL'
   }
 
   // ── Path dan ikon ─────────────────────────────────────────────────────────
@@ -651,18 +795,31 @@ var PenBuilder = (function () {
       ph.fills = [{ type: 'SOLID', color: { r: 1, g: 0, b: 1 }, opacity: 0.2 }]
       return ph
     }
-    svg = svg.replace(/currentColor/g, '#000000')
-    if (!/<svg[^>]*\sfill=/.test(svg)) svg = svg.replace('<svg', '<svg fill="#000000"')
-    var frame = figma.createNodeFromSvg(svg)
-    var s = Math.min(w / frame.width, h / frame.height)
-    if (isFinite(s) && s > 0 && Math.abs(s - 1) > 1e-6) frame.rescale(s)
-    if (Math.abs(frame.width - w) > 0.01 || Math.abs(frame.height - h) > 0.01) {
-      var dx = (w - frame.width) / 2, dy = (h - frame.height) / 2
-      for (var i = 0; i < frame.children.length; i++) { frame.children[i].x += dx; frame.children[i].y += dy }
-      frame.resizeWithoutConstraints(Math.max(0.01, w), Math.max(0.01, h))
+    // Mengurai SVG mahal. Ikon yang sama dengan ukuran sama cukup diurai sekali per impor, sisanya clone.
+    var tkey = pn.iconKey + '|' + w + '|' + h
+    var tpl = ctx.iconTemplates[tkey]
+    var frame
+    if (tpl && !tpl.removed) {
+      frame = tpl.clone()
+      frame.visible = true
+    } else {
+      svg = svg.replace(/currentColor/g, '#000000')
+      if (!/<svg[^>]*\sfill=/.test(svg)) svg = svg.replace('<svg', '<svg fill="#000000"')
+      frame = figma.createNodeFromSvg(svg)
+      var s = Math.min(w / frame.width, h / frame.height)
+      if (isFinite(s) && s > 0 && Math.abs(s - 1) > 1e-6) frame.rescale(s)
+      if (Math.abs(frame.width - w) > 0.01 || Math.abs(frame.height - h) > 0.01) {
+        var dx = (w - frame.width) / 2, dy = (h - frame.height) / 2
+        for (var i = 0; i < frame.children.length; i++) { frame.children[i].x += dx; frame.children[i].y += dy }
+        frame.resizeWithoutConstraints(Math.max(0.01, w), Math.max(0.01, h))
+      }
+      frame.fills = []
+      frame.clipsContent = false
+      // Templat disimpan tersembunyi di luar hasil impor dan dibuang di akhir impor.
+      tpl = frame.clone()
+      tpl.visible = false
+      ctx.iconTemplates[tkey] = tpl
     }
-    frame.fills = []
-    frame.clipsContent = false
     recolor(frame, iconColorPaints(pn, ctx))
     return frame
   }
@@ -971,9 +1128,11 @@ var PenBuilder = (function () {
       return { dryRun: true, plan: plan, created: [], removed: [], copiesLeft: [], editedSkipped: [], nodes: 0, penNodes: 0, lostNodes: 0, fonts: [], warnings: [], page: { id: page.id, name: page.name } }
     }
 
-    // Font: muat semua sekali di awal
-    var available = await figma.listAvailableFontsAsync()
-    ctx.fontBook = new FontBook(available, opts.fallbackFamily)
+    if (!opts.cacheSession || SUBTREES.session !== opts.cacheSession) SUBTREES = { session: opts.cacheSession || null, map: {}, score: {} }
+    // Font: daftar font diambil sekali per sesi plugin, dan tiap font hanya dimuat sekali.
+    var t0 = now()
+    if (!FONT_LIST) FONT_LIST = await figma.listAvailableFontsAsync()
+    ctx.fontBook = new FontBook(FONT_LIST, opts.fallbackFamily)
     var req = []
     collectFonts(roots, req)
     var toLoad = {}
@@ -981,9 +1140,16 @@ var PenBuilder = (function () {
       var f = ctx.fontBook.resolve(req[i].family, req[i].weight, req[i].italic)
       toLoad[f.family + '|' + f.style] = f
     }
+    var loading = []
     for (var k in toLoad) {
-      try { await figma.loadFontAsync(toLoad[k]) } catch (e) { ctx.warn('Font gagal dimuat: ' + k) }
+      if (LOADED_FONTS[k]) continue
+      loading.push((function (key) {
+        return figma.loadFontAsync(toLoad[key]).then(function () { LOADED_FONTS[key] = true }, function () { ctx.warn('Font gagal dimuat: ' + key) })
+      })(k))
     }
+    await Promise.all(loading)
+    ctx.timing.fonts = now() - t0
+    var tBuild = now()
 
     var gap = opts.gap !== undefined ? opts.gap : 600
     var created = []
@@ -1090,6 +1256,7 @@ var PenBuilder = (function () {
           aborted = true
           break
         }
+        dropTemplates(ctx)
         throw new Error('Impor "' + (root.name || root.id) + '" gagal: ' + e.message)
       }
       if (!made) continue
@@ -1137,6 +1304,10 @@ var PenBuilder = (function () {
       created.push(entry)
     }
 
+    ctx.timing.build = now() - tBuild
+    ctx.timing.clonedLayers = ctx.cloned || 0
+    ctx.timing.cloneRejected = ctx.cloneRejected || 0
+    dropTemplates(ctx)
     var missingFonts = Object.keys(ctx.fontBook.missing)
     if (missingFonts.length) ctx.warn('Font tidak terpasang, diganti ' + ctx.fontBook.fallbackFamily + ': ' + missingFonts.join(', '))
     for (var c in ctx.counts) ctx.warn(ctx.counts[c] + 'x ' + c)
@@ -1151,7 +1322,7 @@ var PenBuilder = (function () {
     if (copies.length) ctx.warn(copies.length + ' salinan buatan orang dibiarkan: ' + copies.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
     if (edited.length) ctx.warn(edited.length + ' hasil impor tidak ditimpa karena isinya sudah diubah di Figma: ' + edited.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', ') + '. Pakai overwriteEdited kalau memang mau ditimpa.')
     if (notFound.length) ctx.warn(notFound.length + ' node pen dilewati karena belum ada pasangannya di Figma (onlyExisting): ' + notFound.map(function (x) { return x.name + ' (' + x.source + ')' }).join(', '))
-    return { created: created, notFound: notFound, aborted: aborted, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+    return { timing: ctx.timing, created: created, notFound: notFound, aborted: aborted, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
   }
 
   // Geseran supaya susunan pen (posisi items) berada di kanan node lain, rata atas.
@@ -1225,6 +1396,22 @@ var PenBuilder = (function () {
     return { moved: moved, skipped: skipped, notInFigma: unmatched, offset: { x: dx, y: dy, auto: auto && others.length > 0 }, otherNodes: others.length, page: { id: page.id, name: page.name } }
   }
 
+  function dropTemplates(ctx) {
+    for (var tk in ctx.iconTemplates) { try { if (!ctx.iconTemplates[tk].removed) ctx.iconTemplates[tk].remove() } catch (e) {} }
+    ctx.iconTemplates = {}
+  }
+
+  /** Kunci isi gambar yang hash-nya sudah ada di sesi plugin ini dan masih dikenal Figma. */
+  function cachedImages(keys) {
+    var have = []
+    for (var i = 0; i < keys.length; i++) {
+      var h = IMAGE_CACHE[keys[i]]
+      if (!h) continue
+      try { if (figma.getImageByHash(h)) have.push(keys[i]) } catch (e) {}
+    }
+    return { have: have }
+  }
+
   /** Hasil impor asli untuk tiap id node pen: id, nama, induk, sidik isi pen, dan apakah sudah diubah orang. */
   async function lookup(ids, opts) {
     opts = opts || {}
@@ -1255,5 +1442,5 @@ var PenBuilder = (function () {
     return { stamped: done }
   }
 
-  return { build: build, arrange: arrange, lookup: lookup, stamp: stamp, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
+  return { build: build, arrange: arrange, lookup: lookup, stamp: stamp, cachedImages: cachedImages, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
 })()

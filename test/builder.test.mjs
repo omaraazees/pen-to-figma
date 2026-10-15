@@ -116,6 +116,22 @@ test('builder: impor baru, update, salinan, suntingan, kembaran, rapikan', async
   lk = await ctx.PB.lookup([scr.id], { sourceFile: 'demo.pen' })
   assert.equal(lk.found[scr.id][0].penHash, 'h-baru')
 
+  // Subpohon identik dibangun sekali lalu disalin; jumlah layer tetap sama dengan jumlah node pen
+  const card = (id, dx = 0) => ({ id, type: 'frame', name: 'Kartu', layout: 'none', width: 200, height: 80, children: [
+    { id: id + 'a', type: 'text', content: 'Judul', fontFamily: 'Inter', x: 10 + dx, y: 10 },
+    { id: id + 'b', type: 'text', content: 'Isi', fontFamily: 'Inter', x: 10, y: 40 },
+    { id: id + 'c', type: 'rectangle', width: 10, height: 10, x: 150, y: 10 },
+  ] })
+  const rep = { roots: [{ id: 'REP', type: 'frame', name: 'Ulang', layout: 'vertical', width: 400, children: [card('k1'), card('k2'), card('k3', 30)] }], icons: {}, images: {} }
+  const rr = await ctx.PB.build(rep, { sourceFile: 'demo.pen', mode: 'new', cacheSession: 's1' })
+  assert.equal(rr.nodes, rr.penNodes)
+  // k2 sama persis dengan k1 (disalin); k3 punya posisi anak berbeda, jadi harus dibangun sendiri
+  assert.equal(rr.timing.clonedLayers, 4)
+  const built = page.children.find((c) => c.id === rr.created[0].id)
+  assert.equal(built.children.length, 3)
+  assert.equal(built.children[2].children[0].x, 40, 'posisi anak k3 tidak tertukar dengan templat')
+  built.remove()
+
   // Rapikan: hanya hasil impor asli yang dipindah, salinan dihitung sebagai desain lain.
   const copyPos = [copy.x, copy.y]
   const a = await ctx.PB.arrange([{ id: 'ROOT1', name: 'Template - Demo', x: 5000, y: 200 }], { sourceFile: 'demo.pen' })

@@ -19,7 +19,7 @@ async function startClient() {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [path.join(serverDir, 'server.mjs')],
-    env: { ...process.env, PEN_TO_FIGMA_PORT: PORT },
+    env: { ...process.env, PEN_TO_FIGMA_PORT: PORT, PEN_TO_FIGMA_CHUNK: '12' },
     stderr: 'ignore',
   })
   const client = new Client({ name: 'test', version: '0' })
@@ -50,6 +50,8 @@ function fakePlugin(received) {
         received.push(msg)
         if (msg.action === 'status') {
           ws.send(JSON.stringify({ type: 'response', id: msg.id, ok: true, result: { file: 'Untitled', page: { id: '0:1', name: 'Page 1' }, selection: [], build: BUILD } }))
+        } else if (msg.action === 'cachedImages') {
+          ws.send(JSON.stringify({ type: 'response', id: msg.id, ok: true, result: { have: [] } }))
         } else if (msg.action === 'lookup') {
           const found = Object.fromEntries(msg.ids.map((id) => [id, hashes.has(id) ? [{ id: '9:' + id, name: id, penHash: hashes.get(id), edited: false }] : []]))
           ws.send(JSON.stringify({ type: 'response', id: msg.id, ok: true, result: { found, page: { id: '0:1', name: 'Page 1' } } }))
@@ -84,7 +86,7 @@ test('leader, follower, dan plugin palsu', async () => {
     plugin = await fakePlugin(received)
     follower = await startClient()
     const tools = await leader.listTools()
-    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_arrange', 'pen_figma_focus', 'pen_figma_status', 'pen_fonts', 'pen_import', 'pen_list', 'pen_sync'])
+    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_arrange', 'pen_figma_check', 'pen_figma_focus', 'pen_figma_status', 'pen_fonts', 'pen_import', 'pen_list', 'pen_sync'])
 
     const list = parse(await follower.callTool({ name: 'pen_list', arguments: { file: fixture } }))
     assert.equal(list.items[0].id, 'ROOT1')
@@ -152,6 +154,13 @@ test('leader, follower, dan plugin palsu', async () => {
     assert.equal(last.length, importsBefore + 1)
     assert.deepEqual(last.at(-1).payload.roots.map((r) => r.id), ['SCR'])
     assert.equal(last.at(-1).opts.onlyExisting, true)
+
+    // Impor besar dipecah: dua root (17 dan 13 node) dengan batas 12 node jadi dua kiriman, hasilnya digabung
+    const nImports = received.filter((m) => m.action === 'import').length
+    const two = parse(await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1', 'SCR'] } }))
+    assert.equal(received.filter((m) => m.action === 'import').length, nImports + 2)
+    assert.equal(two.timing.chunks, 2)
+    assert.equal(two.created.length, 2)
 
     // Mode update diteruskan apa adanya; pencarian padanan dikerjakan plugin
     const upd = await leader.callTool({ name: 'pen_import', arguments: { file: fixture, nodeIds: ['ROOT1'], mode: 'update' } })

@@ -160,7 +160,57 @@ async function annotateHashes(norm) {
   }
 }
 
+const CHUNK_NODES = Number(process.env.PEN_TO_FIGMA_CHUNK) || 12000
+function countTree(n) { return 1 + (n.children ?? []).reduce((a, c) => a + countTree(c), 0) }
+function chunkRoots(roots, max) {
+  const out = []
+  let cur = [], size = 0
+  for (const r of roots) {
+    const n = countTree(r)
+    if (cur.length && size + n > max) { out.push(cur); cur = []; size = 0 }
+    cur.push(r)
+    size += n
+  }
+  if (cur.length) out.push(cur)
+  return out
+}
+// Menggabungkan hasil tiap potongan impor menjadi satu hasil.
+function mergeResults(parts) {
+  if (parts.length === 1) return parts[0]
+  const cat = (k) => parts.flatMap((p) => p[k] ?? [])
+  const sum = (k) => parts.reduce((a, p) => a + (p[k] ?? 0), 0)
+  const timing = {}
+  const add = (to, from) => {
+    for (const [k, v] of Object.entries(from ?? {})) {
+      if (v && typeof v === 'object') add((to[k] ??= {}), v)
+      else if (typeof v === 'number') to[k] = (to[k] ?? 0) + v
+    }
+  }
+  for (const p of parts) add(timing, p.timing)
+  return {
+    ...parts.at(-1),
+    created: cat('created'), removed: cat('removed'), notFound: cat('notFound'), copiesLeft: cat('copiesLeft'),
+    editedSkipped: cat('editedSkipped'), nodes: sum('nodes'), penNodes: sum('penNodes'), lostNodes: sum('lostNodes'),
+    aborted: parts.some((p) => p.aborted), focused: false,
+    warnings: [...new Set(cat('warnings'))], timing,
+  }
+}
+async function imageKeysOf(urls) {
+  const keys = {}
+  for (const url of urls) {
+    try {
+      const st = await fs.stat(url)
+      keys[url] = crypto.createHash('sha1').update(`${url}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 16)
+    } catch {
+      keys[url] = crypto.createHash('sha1').update(url).digest('hex').slice(0, 16)
+    }
+  }
+  return keys
+}
+
 async function runImport(args, extra) {
+      const timing = {}
+      const t0 = Date.now()
       const file = expand(args.file)
       const norm = await normalize(file, args.nodeIds)
       if (!norm.roots.length) throw new Error(['Tidak ada node yang bisa diimpor.', ...norm.warnings].join('\n'))
@@ -168,8 +218,23 @@ async function runImport(args, extra) {
       // Sidik isi pen per root dan per layar, disimpan plugin di frame hasil impor, dipakai pen_sync.
       await annotateHashes(norm)
       // Uji coba tidak membangun apa pun, jadi ikon dan gambar tidak perlu diambil.
-      const [ic, im] = args.dryRun ? [{ icons: {}, failed: [] }, { images: {}, failed: [] }] : await Promise.all([fetchIcons(norm.icons), readImages(norm.images)])
+      timing.normalize = Date.now() - t0
       await waitForPlugin()
+      // Gambar: tiap berkas diberi kunci isi (path, ukuran, waktu ubah). Yang hash-nya sudah ada di plugin sejak impor
+      // sebelumnya tidak dibaca dan tidak dikirim lagi.
+      const tAssets = Date.now()
+      const imageKeys = await imageKeysOf(norm.images)
+      let cachedKeys = new Set()
+      if (!args.dryRun && Object.keys(imageKeys).length) {
+        try {
+          const r = await bridge.request('cachedImages', { keys: Object.values(imageKeys) }, { timeoutMs: 10000 })
+          cachedKeys = new Set(r.have ?? [])
+        } catch { /* plugin lama: kirim semua */ }
+      }
+      const needImages = new Set([...norm.images].filter((u) => !cachedKeys.has(imageKeys[u])))
+      const [ic, im] = args.dryRun ? [{ icons: {}, failed: [] }, { images: {}, failed: [] }] : await Promise.all([fetchIcons(norm.icons), readImages(needImages)])
+      timing.assets = Date.now() - tAssets
+      timing.imagesReused = norm.images.size - needImages.size
       const opts = {
         mode: args.replaceSelection ? 'replace' : args.mode,
         replaceNodeId: args.replaceNodeId,
@@ -186,6 +251,10 @@ async function runImport(args, extra) {
         dryRun: args.dryRun,
         onlyExisting: args.onlyExisting,
         sourceFile: path.basename(file),
+        // Satu sesi salin subpohon untuk seluruh potongan impor ini.
+        cacheSession: crypto.randomUUID(),
+        cloneRepeats: args.cloneRepeats,
+        cloneCheck: process.env.PEN_TO_FIGMA_CLONECHECK === '0' ? false : undefined,
       }
       if (args.arrange === 'pen' && opts.mode !== 'replace') {
         // Posisi kanvas hanya ada untuk node level atas; node bersarang tetap berjajar di kanan.
@@ -205,18 +274,43 @@ async function runImport(args, extra) {
         throw new Error('Mode replace butuh replaceNodeId atau replaceSelection=true.')
       }
       const progressToken = extra?._meta?.progressToken
-      const result = await bridge.request(
-        'import',
-        { payload: { roots: norm.roots, icons: ic.icons, images: im.images }, opts },
-        {
-          timeoutMs: LONG_TIMEOUT,
-          onProgress: (m) => {
-            if (progressToken !== undefined) {
-              extra.sendNotification({ method: 'notifications/progress', params: { progressToken, progress: m.nodes } }).catch(() => {})
-            }
+      // Impor besar dikirim per potongan (sekitar CHUNK_NODES node). Tiap potongan punya tenggat sendiri, gagal di satu
+      // potongan tidak membatalkan yang sudah selesai, dan payload tidak pernah membengkak walau ribuan layar.
+      const chunks = opts.mode === 'replace' || args.dryRun ? [norm.roots] : chunkRoots(norm.roots, CHUNK_NODES)
+      const sentKeys = new Set()
+      let done = 0
+      const parts = []
+      const tPlugin = Date.now()
+      for (const roots of chunks) {
+        const json = JSON.stringify(roots)
+        const images = {}
+        for (const [url, data] of Object.entries(im.images)) {
+          if (!json.includes(url)) continue
+          if (sentKeys.has(imageKeys[url])) continue
+          images[url] = data
+        }
+        const chunkOpts = chunks.length > 1 ? { ...opts, focus: false } : opts
+        const base = done
+        const res = await bridge.request(
+          'import',
+          { payload: { roots, icons: ic.icons, images, imageKeys }, opts: chunkOpts },
+          {
+            timeoutMs: LONG_TIMEOUT,
+            onProgress: (m) => {
+              if (progressToken !== undefined) {
+                extra.sendNotification({ method: 'notifications/progress', params: { progressToken, progress: base + m.nodes } }).catch(() => {})
+              }
+            },
           },
-        },
-      )
+        )
+        for (const url of Object.keys(images)) sentKeys.add(imageKeys[url])
+        done += res.nodes ?? 0
+        parts.push(res)
+        if (res.dryRun || res.aborted) break
+      }
+      timing.plugin = Date.now() - tPlugin
+      timing.chunks = chunks.length
+      const result = mergeResults(parts)
       const warnings = [...norm.warnings]
       if (ic.failed.length) warnings.push(`Ikon gagal diambil: ${ic.failed.join(', ')}`)
       if (im.failed.length) warnings.push(`Gambar tidak terbaca: ${im.failed.map((u) => path.basename(u)).join(', ')}`)
@@ -225,7 +319,10 @@ async function runImport(args, extra) {
       if (stale) warnings.unshift(stale)
       if (fontInfo.warning) warnings.unshift(fontInfo.warning)
       if (result.dryRun) return { dryRun: true, plan: result.plan, page: result.page }
+      timing.total = Date.now() - t0
+      if (result.timing) timing.inPlugin = result.timing
       return {
+        timing,
         created: result.created,
         aborted: result.aborted ?? false,
         removed: result.removed ?? [],
@@ -269,6 +366,7 @@ server.registerTool(
       fontMap: z.record(z.string()).optional().describe('Ganti keluarga font saat impor, misalnya {"Inter Tight": "Inter"}. Untuk font yang tidak ada di Figma (lihat fontsNotInFigma atau pen_fonts). Bobot dan ukuran tetap'),
       dryRun: z.boolean().optional().describe('Mode update: hanya laporkan node Figma mana yang akan diganti untuk tiap node pen (plan), tanpa mengubah file'),
       onlyExisting: z.boolean().optional().describe('Mode update: hanya ganti node yang sudah ada di Figma; node pen tanpa pasangan dilewati (notFound), tidak diimpor baru. Cocok untuk push per layar ke frame yang sudah diatur di Figma'),
+      cloneRepeats: z.boolean().optional().describe('Bagian identik yang berulang (sidebar, header, kartu) cukup dibangun sekali lalu disalin. Default true; false membangun semuanya satu per satu'),
       inPlace: z.boolean().optional().describe('Mode replace dan update: ganti isi di dalam section atau frame lama supaya id node dan tautan Figma ke section serta layar di dalamnya tidak berubah. Default true; false membuat node baru (id berubah)'),
       focus: z.boolean().optional().describe('Geser layar Figma ke hasil impor. Default otomatis: hanya kalau hasilnya sampai 3000 layer. Pakai false untuk impor beruntun'),
       overwriteEdited: z.boolean().optional().describe('Mode update: tetap timpa hasil impor yang isinya sudah diubah orang di Figma (jumlah layer atau teks berbeda dari saat diimpor). Default false: dilewati dan dilaporkan di editedSkipped'),
@@ -425,6 +523,42 @@ server.registerTool(
       if (!items.length) return fail('Tidak ada node level atas dengan posisi di file ini.')
       await waitForPlugin()
       return text(await bridge.request('arrange', { items, opts: { pageId, offsetX, offsetY, matchByName, focus, sourceFile: path.basename(expand(file)) } }, { timeoutMs: LONG_TIMEOUT }))
+    } catch (err) {
+      return fail(err.message)
+    }
+  },
+)
+
+server.registerTool(
+  'pen_figma_check',
+  {
+    title: 'Periksa hasil di Figma',
+    description:
+      'Untuk memeriksa hasil impor: sidik tata letak (posisi, ukuran, panjang teks, keterlihatan setiap layer) node Figma, dan kalau outDir diisi, ekspor PNG node itu ke folder lokal untuk dibandingkan dengan ekspor pen. Hanya membaca, tidak mengubah file.',
+    inputSchema: {
+      nodeIds: z.array(z.string()).min(1).describe('Id node Figma'),
+      outDir: z.string().optional().describe('Folder tujuan PNG; tanpa ini hanya sidik'),
+      scale: z.number().optional().describe('Skala ekspor PNG, default 0.5'),
+    },
+  },
+  async ({ nodeIds, outDir, scale }) => {
+    try {
+      await waitForPlugin()
+      const sig = await bridge.request('signature', { ids: nodeIds }, { timeoutMs: LONG_TIMEOUT })
+      const out = { frames: sig.frames }
+      if (outDir) {
+        const dir = expand(outDir)
+        await fs.mkdir(dir, { recursive: true })
+        const ex = await bridge.request('export', { ids: nodeIds, scale: scale ?? 0.5 }, { timeoutMs: LONG_TIMEOUT })
+        out.files = []
+        for (const e of ex.exports ?? []) {
+          if (!e.png) { out.files.push({ id: e.id, error: e.error }); continue }
+          const p = path.join(dir, e.id.replace(/[:;]/g, '_') + '.png')
+          await fs.writeFile(p, Buffer.from(e.png, 'base64'))
+          out.files.push({ id: e.id, name: e.name, path: p })
+        }
+      }
+      return text(out)
     } catch (err) {
       return fail(err.message)
     }

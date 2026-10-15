@@ -42,6 +42,7 @@ Tool yang tersedia untuk Claude:
 | `pen_import` | Impor node ke Figma. Mode `new` (ditaruh di kanan isi page, jarak 600, atau di posisi kanvas pen dengan `arrange: "pen"`) atau `replace` (ganti node tertentu atau yang sedang dipilih, posisi dan nama lama dipertahankan), atau `update` (tiap node mencari padanannya sendiri di page lalu diganti di tempat; yang belum ada jadi impor baru; kalau ada kembaran dari impor lama, satu diganti dan sisanya dihapus). |
 | `pen_figma_arrange` | Rapikan: pindahkan hasil impor di page ke posisi yang sama dengan kanvas pen. Kalau page berisi desain lain, susunan otomatis ditaruh di kanannya supaya tidak menimpa. Hanya posisi yang berubah. |
 | `pen_figma_status` | Cek plugin tersambung, file, page, dan pilihan aktif. Dijawab juga saat plugin sibuk (`busy`, aksi yang berjalan, progres). |
+| `pen_figma_check` | Periksa hasil: sidik tata letak tiap layer dan ekspor PNG node Figma, untuk dibandingkan dengan pen. Hanya membaca. |
 | `pen_figma_focus` | Zoom ke node hasil impor. |
 
 ## Yang ditangani
@@ -90,6 +91,30 @@ Kalau susunan section diatur di Figma dan tautan ke layar harus tetap hidup, kir
 - Yang tidak disinkronkan: layar yang belum ada di Figma (`notInFigma`), kembar (`duplicates`), yang diubah orang
   (`editedSkipped`, kecuali `overwriteEdited`), dan perubahan di luar layar seperti judul section
   (`outsideScreensChanged`).
+
+## Kecepatan
+
+- Bagian yang identik dan berulang (sidebar, header, kartu) dibangun sekali per impor lalu disalin (`clone`). Kunci
+  "identik" memuat semua properti, isi teks, dan posisi anak; hanya posisi akar bagian itu yang boleh beda.
+- Tiap salinan dicek sesudah ditempatkan: ukurannya harus sama dengan templat saat templat dibangun. Kalau beda
+  (misalnya bagian selebar kolom yang disalin dari layar desktop ke tablet), salinan dibuang dan bagian itu dibangun
+  normal. Bagian yang dua kali ditolak tanpa pernah diterima tidak dicoba disalin lagi. Matikan seluruhnya dengan
+  `cloneRepeats: false`.
+- Layer diatur lengkap sebelum dipasang ke induknya, font dan gambar disimpan selama plugin terbuka, ikon yang sama
+  diurai sekali, file pen dibaca dengan `JSON.parse` dan disimpan selama tidak berubah, dan impor besar dikirim per
+  potongan (12.000 node).
+- Hasil terukur di file uji, sidik tata letak sama persis dengan impor tanpa salin: 9 layar funnel 1920 35 detik jadi
+  11,8 detik; template Copenhagen (106 layar) 99 jadi 53 detik; template Florence (106 layar) 103 jadi 94 detik.
+  Seluruh berkas Resumedone (19 root, 177.361 layer) ke halaman kosong: 417 detik, lawan 1.092 detik tanpa salin;
+  1.293 dari 1.293 layar identik.
+- Kecepatan Figma turun kalau halaman tujuan sudah berisi banyak layer: Florence 94 detik di halaman kosong, 182 detik
+  di halaman yang sudah memuat ratusan ribu layer. Mode `update` dengan `inPlace: false` membangun dulu di samping isi
+  lama, jadi selama impor halaman memuat dua kali lipat. Untuk impor besar, pakai halaman yang ringan.
+- Memori Figma per file terbatas. Satu salinan berkas Resumedone utuh muat, tapi beberapa impor besar di file yang
+  sama bisa membuat Figma kehabisan memori dan membuka file dalam mode pemulihan.
+- Aturan mengubah pembangun: uji di file uji, bandingkan dengan `pen_figma_check` (sidik harus sama dengan patokan
+  dari versi sebelumnya), baru dipakai di file tim. Path sebagai vektor langsung sempat dicoba dan dibatalkan
+  (gambar sedikit berbeda, tidak lebih cepat).
 
 ## Font
 

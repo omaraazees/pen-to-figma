@@ -42,7 +42,7 @@ var $ = function (id) { return document.getElementById(id) }
 // ── Status ──────────────────────────────────────────────────────────────────
 // Panel sengaja hanya menampilkan satu status. Rincian impor (layer, peringatan, galat) dibaca Claude dari hasil tool.
 var LABEL = { on: 'Tersambung', busy: 'Mengimpor', error: 'Gagal', off: 'Belum tersambung' }
-var ACTION_LABEL = { import: 'Mengimpor', arrange: 'Merapikan', focus: 'Menuju layer', lookup: 'Membandingkan', stamp: 'Mencatat' }
+var ACTION_LABEL = { import: 'Mengimpor', arrange: 'Merapikan', focus: 'Menuju layer', lookup: 'Membandingkan', stamp: 'Mencatat', export: 'Mengekspor', signature: 'Memeriksa' }
 // Permintaan yang sudah dikirim ke sandbox dan belum dijawab: id -> { action, started, total, done }
 var inflight = {}
 var order = []
@@ -137,8 +137,10 @@ function connect() {
     if (msg.action === 'status') { toSandbox(msg); return }
     track(msg)
     if (msg.action === 'import') {
+      var tImg = Date.now()
       prepareImages(msg.payload.images || {}).then(function (bytes) {
         msg.payload.images = bytes.images
+        inflight[msg.id].imagesMs = Date.now() - tImg
         toSandbox(msg)
       })
     } else {
@@ -154,7 +156,22 @@ window.onmessage = function (ev) {
   if (msg.type === 'progress') { progress(msg.id, msg.nodes); send(msg); return }
   if (msg.type === 'response') {
     if (String(msg.id).indexOf('ui-') === 0) return
-    if (inflight[msg.id]) finish(msg)
+    // Ekspor gambar: byte diubah ke base64 sebelum dikirim lewat websocket.
+    if (msg.ok && msg.result && msg.result.exports) {
+      msg.result.exports.forEach(function (e) {
+        if (!e.bytes) return
+        var bin = '', b = e.bytes
+        for (var i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000))
+        e.png = btoa(bin)
+        delete e.bytes
+      })
+    }
+    var rec = inflight[msg.id]
+    if (rec && msg.ok && msg.result && msg.result.timing) {
+      msg.result.timing.images = rec.imagesMs || 0
+      msg.result.timing.plugin = Date.now() - rec.started
+    }
+    if (rec) finish(msg)
     send(msg)
   }
 }
@@ -162,12 +179,34 @@ window.onmessage = function (ev) {
 // data URI -> Uint8Array. Figma hanya menerima PNG, JPEG, GIF sampai 4096 px per sisi:
 // format lain dirender ulang ke PNG lewat canvas, dan gambar yang lebih besar diperkecil sampai muat.
 var MAX_IMAGE_SIDE = 4096
+// Lebar dan tinggi dibaca dari header berkas (PNG, GIF, JPEG) tanpa mendekode gambarnya. Mendekode gambar besar
+// hanya untuk tahu ukurannya makan waktu; sekarang dekode hanya untuk gambar yang memang perlu diubah.
+function headerSize(bytes) {
+  var b = bytes
+  if (b.length > 24 && b[0] === 0x89 && b[1] === 0x50) return { w: (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0, h: (b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]) >>> 0 }
+  if (b.length > 10 && b[0] === 0x47 && b[1] === 0x49) return { w: b[6] | b[7] << 8, h: b[8] | b[9] << 8 }
+  if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
+    var i = 2
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue }
+      var m = b[i + 1]
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: b[i + 7] << 8 | b[i + 8], h: b[i + 5] << 8 | b[i + 6] }
+      i += 2 + (b[i + 2] << 8 | b[i + 3])
+    }
+  }
+  return null
+}
 function prepareImages(map) {
   var out = {}, failed = []
   return Promise.all(Object.keys(map).map(function (k) {
     var uri = map[k]
     var mime = (uri.match(/^data:([^;,]+)/) || [])[1] || ''
     var native = /image\/(png|jpeg|gif)/.test(mime)
+    if (native) {
+      var bytes = b64ToBytes(uri.split(',')[1])
+      var size = headerSize(bytes)
+      if (size && size.w <= MAX_IMAGE_SIDE && size.h <= MAX_IMAGE_SIDE) { out[k] = bytes; return null }
+    }
     return loadImage(uri).then(function (img) {
       var w = img.naturalWidth || 512, h = img.naturalHeight || 512
       var scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(w, h))
