@@ -15,8 +15,9 @@ dan link ke section atau layar bisa putus.
 | "Cari sendiri viewport mana yang berubah" | `pen_import` mode `update` untuk node yang sama di tiap viewport. Yang tidak berubah tidak dibangun (`figmaNodesCreated: 0`). |
 | Desain baru yang belum ada di Figma | `pen_import` mode `new`. Hanya untuk ini. |
 
-- Mode `update` hanya membangun ulang layer yang berubah; sisanya dipakai apa adanya dan id tetap. Hasil impor
-  lama tanpa sidik per layer dibangun ulang utuh sekali, sesudah itu bertahap.
+- Mode `update` hanya membangun ulang layer yang berubah; sisanya dipakai apa adanya dan id tetap. `pen_sync` memberi
+  sidik per layer pada layar lama yang belum berubah tanpa membangun ulang, jadi jalankan sync sebelum push kecil
+  di file yang sudah lama diimpor. Layar lama yang sudah berubah sebelum bersidik dibangun ulang bertahap sekali.
 - Jangan pakai mode `new` atau `replace` untuk desain yang sudah ada di Figma.
 - Laporan sync memuat `figmaNodesCreated` dan `reusedLayers`. Kalau yang dibangun jauh lebih banyak dari yang diubah
   Umar, sebutkan itu dan cari penyebabnya; jangan melaporkan push sebagai berhasil tanpa angka ini.
