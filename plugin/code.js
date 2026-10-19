@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = '9e15abae'
+var PEN_BUILD = '193c795c'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -535,7 +535,12 @@ var PenBuilder = (function () {
       if (t === 'ellipse') applyArc(node, pn)
       if (t === 'polygon' && pn.polygonCount !== undefined) node.pointCount = Math.max(3, Number(pn.polygonCount) || 3)
     }
-    if (t !== 'icon') applyStroke(node, pn, ctx)
+    if (t === 'path' && node.type === 'FRAME') {
+      // Path ber-viewBox dibangun sebagai frame pembungkus SVG. Stroke milik garisnya, bukan pembungkus:
+      // kalau dipasang ke frame, ikon garis terbuka (lucide) tergambar jadi kotak.
+      node.strokes = []
+      for (var si = 0; si < node.children.length; si++) applyStroke(node.children[si], pn, ctx)
+    } else if (t !== 'icon') applyStroke(node, pn, ctx)
     applyEffects(node, pn, ctx)
     applyCorner(node, pn)
     if (pn.opacity !== undefined && 'opacity' in node) node.opacity = Math.max(0, Math.min(1, Number(pn.opacity)))

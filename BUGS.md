@@ -147,6 +147,22 @@ tanpa memeriksa apakah node itu hasil impor asli. Salinan yang dibuat orang di F
 jadi kalau urutannya lebih dulu di page, salinan itulah yang dipindah. Sekarang `arrange` dan penjangkaran
 `arrange: "pen"` hanya memakai hasil impor asli (`isOriginal`).
 
+## 10. Ikon garis (path ber-viewBox dengan stroke) jadi kotak
+
+**Terbukti, sudah diperbaiki (build `193c795c`, 19 Okt 2026).** Ditemukan di file Resumedone A/B test, page
+LinkedIn Parser: ikon dokumen di kartu "Keep content", tanda centang di kartu pilihan, dan ikon "Headings only"
+muncul sebagai kotak bergaris, dan lingkaran centang tampak terpotong oleh kotak putih.
+
+- Penyebab: `createPath` membangun path yang punya `viewBox` sebagai frame pembungkus hasil `createNodeFromSvg`.
+  Sesudah itu `configureNode` memanggil `applyStroke` pada node yang dikembalikan, yaitu frame pembungkus itu.
+  Stroke jadi milik kotak frame, bukan milik garis vektor di dalamnya. Garis terbuka tanpa fill (gaya ikon
+  lucide yang di-detach) jadi tidak terlihat, yang tampak hanya bingkai kotaknya.
+- Perbaikan: untuk path yang hasilnya frame, stroke frame dikosongkan dan `applyStroke` dipasang ke tiap vektor
+  anaknya. Path tanpa `viewBox` tidak berubah karena sejak awal mengembalikan vektor langsung.
+- Uji: `test/builder.test.mjs` "stroke path ber-viewBox dipasang ke garis, bukan ke frame pembungkus".
+- Catatan: tebal stroke dipakai apa adanya dalam piksel, sama dengan pen, karena SVG sudah diskalakan ke ukuran
+  node sebelum stroke dipasang. `strokeLinecap` dan `strokeLinejoin` ikut kalau ada di pen.
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:

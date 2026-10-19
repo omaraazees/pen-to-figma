@@ -533,7 +533,12 @@ var PenBuilder = (function () {
       if (t === 'ellipse') applyArc(node, pn)
       if (t === 'polygon' && pn.polygonCount !== undefined) node.pointCount = Math.max(3, Number(pn.polygonCount) || 3)
     }
-    if (t !== 'icon') applyStroke(node, pn, ctx)
+    if (t === 'path' && node.type === 'FRAME') {
+      // Path ber-viewBox dibangun sebagai frame pembungkus SVG. Stroke milik garisnya, bukan pembungkus:
+      // kalau dipasang ke frame, ikon garis terbuka (lucide) tergambar jadi kotak.
+      node.strokes = []
+      for (var si = 0; si < node.children.length; si++) applyStroke(node.children[si], pn, ctx)
+    } else if (t !== 'icon') applyStroke(node, pn, ctx)
     applyEffects(node, pn, ctx)
     applyCorner(node, pn)
     if (pn.opacity !== undefined && 'opacity' in node) node.opacity = Math.max(0, Math.min(1, Number(pn.opacity)))

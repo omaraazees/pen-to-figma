@@ -140,3 +140,17 @@ test('builder: impor baru, update, salinan, suntingan, kembaran, rapikan', async
   assert.deepEqual([copy.x, copy.y], copyPos)
   assert.equal(a.otherNodes, 1)
 })
+
+test('builder: stroke path ber-viewBox dipasang ke garis, bukan ke frame pembungkus', async () => {
+  const pl = { roots: [{ id: 'ICON1', type: 'frame', name: 'Ikon', layout: 'none', width: 24, height: 24, children: [
+    { id: 'ICON1p', type: 'path', name: 'Garis', geometry: 'M21 5L3 5M15 12L3 12', viewBox: [0, 0, 24, 24], width: 24, height: 24, stroke: '#909194', strokeWidth: 2 },
+  ] }], icons: {}, images: {} }
+  const r = await ctx.PB.build(pl, { sourceFile: 'demo.pen', mode: 'new' })
+  const root = page.children.find((c) => c.id === r.created[0].id)
+  const wrap = root.children[0]
+  assert.equal(wrap.type, 'FRAME')
+  assert.equal(wrap.strokes.length, 0, 'frame pembungkus tanpa stroke')
+  assert.equal(wrap.children[0].strokes.length, 1, 'stroke ada di vektor')
+  assert.equal(wrap.children[0].strokeWeight, 2)
+  root.remove()
+})
