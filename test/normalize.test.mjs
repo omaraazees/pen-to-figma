@@ -86,6 +86,29 @@ test('override children dan ganti node di komponen bersarang tingkat dua', async
   assert.equal(find(find(s, 'cancel'), 'label'), null)
 })
 
+test('layoutPosition absolute di akar komponen tidak ikut ke instance', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'p2f-'))
+  const file = path.join(dir, 'x.pen')
+  await fs.writeFile(file, JSON.stringify({
+    version: '2.21',
+    children: [
+      { id: 'badge', type: 'frame', reusable: true, layoutPosition: 'absolute', x: 0, y: 0, width: 37, height: 48 },
+      { id: 'row', type: 'frame', width: 254, height: 48, children: [
+        { id: 'val', type: 'text', content: 'Emily', width: 'fill_container' },
+        { id: 'ok', type: 'ref', ref: 'badge' },
+        { id: 'pinned', type: 'ref', ref: 'badge', layoutPosition: 'absolute', x: 5, y: 6 },
+      ] },
+    ],
+  }))
+  const r = await normalize(file, ['row'])
+  const ok = find(r.roots[0], 'ok')
+  assert.equal(ok.layoutPosition, undefined)
+  assert.equal(ok.x, undefined)
+  const pinned = find(r.roots[0], 'pinned')
+  assert.equal(pinned.layoutPosition, 'absolute')
+  assert.equal(pinned.x, 5)
+})
+
 test('daftar node', async () => {
   const l = await listFrames(fixture, 'SCR')
   assert.ok(l.items.some((i) => i.id === 'I1'))

@@ -163,6 +163,26 @@ muncul sebagai kotak bergaris, dan lingkaran centang tampak terpotong oleh kotak
 - Catatan: tebal stroke dipakai apa adanya dalam piksel, sama dengan pen, karena SVG sudah diskalakan ke ukuran
   node sebelum stroke dipasang. `strokeLinecap` dan `strokeLinejoin` ikut kalau ada di pen.
 
+## 11. Instance komponen ikut jadi absolut di x 0 (badge centang menutupi isi field)
+
+**Terbukti, sudah diperbaiki (19 Okt 2026).** Ditemukan di file Resumedone A/B test, page LinkedIn Parser, hero
+Landing page - Creative (semua lebar layar): kotak hijau "Valid" di field FIRST NAME dan CITY menempel di kiri,
+menutupi teks "Emily" dan "New York". Di pen badge itu ada di kanan teks.
+
+- Penyebab: badge adalah ref ke komponen library `7:m7KdB` (Validation badge). Akar komponen itu menyimpan
+  `layoutPosition: absolute` dengan x 0, y 0, yaitu penempatannya di file library asal. Pen tidak mewariskan
+  penempatan akar komponen ke instance, jadi di pen badge tetap ikut alur auto layout. `expandRef` di
+  `server/lib/normalize.mjs` sudah membuang `x` dan `y` akar komponen, tapi `layoutPosition` ikut terbawa.
+  Plugin lalu memasang `layoutPositioning = 'ABSOLUTE'` dengan x 0, dan teks `fill_container` mengambil seluruh
+  lebar.
+- Perbaikan: `expandRef` juga membuang `layoutPosition` akar komponen. Instance yang sendiri memasang
+  `layoutPosition: absolute` (dengan x, y miliknya) tetap absolut.
+- Uji: `test/normalize.test.mjs` "layoutPosition absolute di akar komponen tidak ikut ke instance".
+- Catatan: perbaikan ada di server, bukan di plugin Figma. Server MCP yang sudah jalan sebelum perbaikan masih
+  memakai kode lama; impor ulang lewat proses baru (`node server/_call.mjs pen_import ...`) atau sesi baru. Sesudah
+  impor ulang section Creative (`update`, `inPlace`), 40 badge Valid tidak ada lagi yang absolut dan id section
+  tetap.
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:

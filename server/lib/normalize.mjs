@@ -302,9 +302,12 @@ function makeExpander(project, index) {
       }
     }
 
-    // Properti instance menimpa akar komponen. x/y komponen adalah posisinya di kanvas, bukan di instance.
+    // Properti instance menimpa akar komponen. x/y dan layoutPosition komponen adalah penempatannya di kanvas
+    // atau di file library asalnya, bukan milik instance. Pen tidak mewariskannya: instance tetap ikut alur auto
+    // layout kecuali instance sendiri memasang layoutPosition absolute.
     delete base.x
     delete base.y
+    delete base.layoutPosition
     for (const [k, v] of Object.entries(inst)) {
       if (k === 'type' || k === 'ref' || k === 'descendants' || k === 'reusable') continue
       base[k] = clone(v)
