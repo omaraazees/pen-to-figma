@@ -172,7 +172,7 @@ test('builder: update hanya membangun ulang bagian yang berubah, id lain tetap',
   const cardA = desktop.children[0], cardB = desktop.children[1], quoteText = cardB.children[0]
   const mobileIds = ids(mobile)
 
-  const r2 = await ctx.PB.build(tree('Testimoni baru'), { sourceFile: 'patch.pen', mode: 'update', patch: true })
+  const r2 = await ctx.PB.build(tree('Testimoni baru'), { sourceFile: 'patch.pen', mode: 'update' })
   assert.equal(r2.created[0].id, sec.id, 'section tetap')
   assert.equal(r2.created[0].patched, true)
   assert.deepEqual(ids(mobile), mobileIds, 'layar yang tidak berubah tidak disentuh')
@@ -189,13 +189,13 @@ test('builder: update hanya membangun ulang bagian yang berubah, id lain tetap',
   const t3 = tree('Testimoni baru')
   const sc1 = t3.roots[0].children[0]
   sc1.children = [card('E', 'Baru'), sc1.children[0]]
-  await ctx.PB.build(t3, { sourceFile: 'patch.pen', mode: 'update', patch: true })
+  await ctx.PB.build(t3, { sourceFile: 'patch.pen', mode: 'update' })
   assert.deepEqual(desktop.children.map((c) => c.name), ['Card E', 'Card A'])
   assert.equal(desktop.children[1], cardA)
   assert.equal(cardB.removed, true)
 
-  // Tanpa patch: dibangun ulang seperti dulu, id section tetap.
-  const r4 = await ctx.PB.build(t3, { sourceFile: 'patch.pen', mode: 'update' })
+  // patch: false membangun ulang seperti dulu, id section tetap.
+  const r4 = await ctx.PB.build(t3, { sourceFile: 'patch.pen', mode: 'update', patch: false })
   assert.equal(r4.created[0].id, sec.id)
   assert.ok(!r4.created[0].patched)
   sec.remove()

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
-import { normalize, listFrames, normWeight } from './lib/normalize.mjs'
+import { normalize, topLevelOf, listFrames, normWeight } from './lib/normalize.mjs'
 import { fetchIcons, readImages } from './lib/assets.mjs'
 import { Bridge } from './lib/bridge.mjs'
 import { notInFigma, weightsNotInFigma } from './lib/fonts.mjs'
@@ -223,11 +223,36 @@ function markImageRevisions(roots, imageKeys) {
   roots.forEach(walk)
 }
 
+async function subtreePaths(file, roots) {
+  const out = {}
+  const tops = new Map()
+  for (const r of roots) {
+    const top = await topLevelOf(file, r.id)
+    if (!top || top === r.id) continue
+    if (!tops.has(top)) tops.set(top, (await normalize(file, [top])).roots[0])
+    const find = (n, acc) => {
+      if (n.id === r.id) return acc
+      const kids = n.children ?? []
+      for (let i = 0; i < kids.length; i++) {
+        const got = find(kids[i], [...acc, { i, name: kids[i].name ?? null, id: kids[i].id }])
+        if (got) return got
+      }
+      return null
+    }
+    const steps = tops.get(top) ? find(tops.get(top), []) : null
+    if (steps && steps.length) out[r.id] = { rootId: top, steps }
+  }
+  return Object.keys(out).length ? out : null
+}
+
 async function runImport(args, extra) {
       const timing = {}
       const t0 = Date.now()
       const file = expand(args.file)
       const norm = await normalize(file, args.nodeIds)
+      // Mode update untuk node di dalam layar (bukan level atas): plugin perlu jalur dari root hasil impor ke node itu,
+      // karena penanda asal hanya ada di root dan layar. Jalurnya diambil dari hasil normalisasi root yang sama.
+      const subtrees = args.mode === 'update' && !args.dryRun ? await subtreePaths(file, norm.roots) : null
       if (!norm.roots.length) throw new Error(['Tidak ada node yang bisa diimpor.', ...norm.warnings].join('\n'))
       const fontInfo = await fontReport(fontUsage(norm.roots, args.fontMap))
       // Sidik isi pen per root dan per layar, disimpan plugin di frame hasil impor, dipakai pen_sync.
@@ -265,6 +290,7 @@ async function runImport(args, extra) {
         focus: args.focus,
         inPlace: args.inPlace,
         patch: args.patch,
+        subtrees,
         dryRun: args.dryRun,
         onlyExisting: args.onlyExisting,
         sourceFile: path.basename(file),
@@ -385,7 +411,7 @@ server.registerTool(
       onlyExisting: z.boolean().optional().describe('Mode update: hanya ganti node yang sudah ada di Figma; node pen tanpa pasangan dilewati (notFound), tidak diimpor baru. Cocok untuk push per layar ke frame yang sudah diatur di Figma'),
       cloneRepeats: z.boolean().optional().describe('Bagian identik yang berulang (sidebar, header, kartu) cukup dibangun sekali lalu disalin. Default true; false membangun semuanya satu per satu'),
       inPlace: z.boolean().optional().describe('Mode replace dan update: ganti isi di dalam section atau frame lama supaya id node dan tautan Figma ke section serta layar di dalamnya tidak berubah. Default true; false membuat node baru (id berubah)'),
-      patch: z.boolean().optional().describe('Mode update: hanya bagian yang berubah yang dibangun ulang; bagian lain dipakai apa adanya dengan id tetap. Hanya berlaku untuk hasil impor yang sudah punya sidik per layer (diimpor sejak build ini). Default false selama belum diuji di Figma'),
+      patch: z.boolean().optional().describe('Mode update: hanya bagian yang berubah yang dibangun ulang; bagian lain dipakai apa adanya dengan id tetap. Default true; berlaku untuk hasil impor yang sudah punya sidik per layer. false membangun ulang seluruh root'),
       focus: z.boolean().optional().describe('Geser layar Figma ke hasil impor. Default otomatis: hanya kalau hasilnya sampai 3000 layer. Pakai false untuk impor beruntun'),
       overwriteEdited: z.boolean().optional().describe('Mode update: tetap timpa hasil impor yang isinya sudah diubah orang di Figma (jumlah layer atau teks berbeda dari saat diimpor). Default false: dilewati dan dilaporkan di editedSkipped'),
       matchByName: z.boolean().optional().describe('Mode update: ikut cocokkan node tanpa penanda lewat nama yang persis sama (untuk section lama atau buatan alat lain). Default false: hanya node buatan plugin ini yang disentuh'),
@@ -416,7 +442,7 @@ server.registerTool(
       nodeIds: z.array(z.string()).optional().describe('Root atau layar pen yang dicek; default semua node level atas'),
       dryRun: z.boolean().optional().describe('Hanya laporkan apa yang berubah, tanpa impor'),
       assumeCurrent: z.boolean().optional().describe('Frame tanpa sidik dianggap sudah sesuai pen: sidiknya dicatat, tidak diimpor'),
-      patch: z.boolean().optional().describe('Di dalam layar yang berubah, hanya bagian yang berubah yang dibangun ulang (id lain tetap). Default false selama belum diuji di Figma'),
+      patch: z.boolean().optional().describe('Di dalam layar yang berubah, hanya bagian yang berubah yang dibangun ulang (id lain tetap). Default true'),
       overwriteEdited: z.boolean().optional().describe('Tetap timpa layar yang isinya sudah diubah orang di Figma'),
       fontMap: z.record(z.string()).optional().describe('Ganti keluarga font saat impor, sama seperti di pen_import'),
     },

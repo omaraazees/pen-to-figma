@@ -185,7 +185,7 @@ menutupi teks "Emily" dan "New York". Di pen badge itu ada di kanan teks.
 
 ## 12. Perubahan kecil membangun ulang seluruh section
 
-**Terbukti, perbaikan ada tapi belum diuji di Figma (19 Okt 2026), jadi masih mati secara bawaan.** Mengubah satu
+**Terbukti, sudah diperbaiki dan aktif bawaan (19 Okt 2026, diuji di file Resumedone A/B test).** Mengubah satu
 teks testimoni di "Landing page - Creative" (LinkedIn Parser) membuat sync membangun ulang 11.810 layer.
 
 - Penyebab: `pen_sync` hanya mengenali layar satu tingkat di bawah root tanpa auto layout. Root yang susunannya
@@ -199,8 +199,12 @@ teks testimoni di "Landing page - Creative" (LinkedIn Parser) membuat sync memba
 - Hasil impor sebelum build ini belum punya sidik per layer: update pertama tetap membangun ulang utuh sekali dan
   mencatat sidiknya.
 - Uji: `test/builder.test.mjs` "update hanya membangun ulang bagian yang berubah, id lain tetap".
-- Sebelum dinyalakan bawaan: uji di file Untitled (impor Landing page - Creative, ubah satu teks di salinan pen,
-  sync, bandingkan sidik tata letak dengan impor penuh).
+- Impor satu bagian di dalam layar (`pen_import` mode update dengan id node dalam, misalnya blok review `KMx84`):
+  server mengirim jalur dari root ke node itu, plugin mencarinya di Figma dan hanya mengganti bagian itu.
+- Uji di Figma (Landing page - Creative, 11.810 layer): tanpa perubahan 3 detik, 0 layer dibangun, sidik identik.
+  Satu teks diubah (lewat salinan pen; gambar ikut terbaca berubah karena salinan tidak membawa folder gambarnya):
+  51 layer dibangun, 11.369 dipakai ulang, 13 detik, lalu dikembalikan dan sidik akhirnya identik dengan awal.
+  Sebelumnya 55 detik dan 11.810 layer. Impor `KMx84` saja: 2 detik, sidik seluruh landing page (26.477 layer) tetap.
 
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 

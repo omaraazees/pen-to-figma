@@ -91,11 +91,12 @@ Kalau susunan section diatur di Figma dan tautan ke layar harus tetap hidup, kir
 - Yang tidak disinkronkan: layar yang belum ada di Figma (`notInFigma`), kembar (`duplicates`), yang diubah orang
   (`editedSkipped`, kecuali `overwriteEdited`), dan perubahan di luar layar seperti judul section
   (`outsideScreensChanged`).
-- Sync bertahap (`patch: true`, di `pen_sync` dan `pen_import` mode update): di dalam layar yang berubah, hanya
-  layer yang berubah yang dibangun ulang. Bagian lain dipakai apa adanya, frame yang berubah diperbarui di tempat,
-  jadi id layar dan bagian di dalamnya tetap. Berlaku untuk hasil impor yang sudah punya sidik per layer (`pk`,
-  dicatat sejak build `14e84d75`); impor lama dibangun ulang utuh sekali dulu. Masih mati secara bawaan sampai
-  diuji di Figma, lihat butir 12 di `BUGS.md`.
+- Sync bertahap (bawaan; `patch: false` untuk mematikan): di dalam layar yang berubah, hanya layer yang berubah yang
+  dibangun ulang. Bagian lain dipakai apa adanya, frame yang berubah diperbarui di tempat, jadi id layar dan bagian
+  di dalamnya tetap. Berlaku untuk hasil impor yang sudah punya sidik per layer (`pk`, dicatat sejak build
+  `14e84d75`); impor lama dibangun ulang utuh sekali dulu.
+- Impor satu bagian di dalam layar: `pen_import` mode `update` dengan id node mana pun (misalnya satu blok review).
+  Plugin mencarinya lewat jalur dari root hasil impor dan hanya mengganti bagian itu, id-nya tetap.
 
 ## Kecepatan
 

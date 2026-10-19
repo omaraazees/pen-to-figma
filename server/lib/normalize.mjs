@@ -546,6 +546,13 @@ export async function normalize(file, nodeIds) {
 }
 
 /** Ringkasan anak dokumen (atau anak node tertentu) untuk memilih apa yang diimpor. */
+// Id node level atas yang memuat node ini (null kalau tidak ada; id itu sendiri kalau sudah level atas).
+export async function topLevelOf(file, id) {
+  const doc = await readPen(path.resolve(file))
+  for (const top of doc.children ?? []) if (top.id === id || findById(top.children ?? [], id)) return top.id
+  return null
+}
+
 export async function listFrames(file, parentId) {
   const doc = await readPen(path.resolve(file))
   let list = doc.children ?? []

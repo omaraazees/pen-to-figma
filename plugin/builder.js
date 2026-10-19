@@ -1080,6 +1080,37 @@ var PenBuilder = (function () {
     try { old.setPluginData('pk', subtreeKey(root)) } catch (e) {}
     return old
   }
+  function locateSubtree(page, info, file, ctx) {
+    if (!ctx.existing) ctx.existing = indexMarked(page)
+    var tops = ctx.existing[String(info.rootId)] || []
+    var node = null
+    for (var t = 0; t < tops.length; t++) if (!tops[t].removed && sameFile(tops[t], file) && isOriginal(tops[t])) { node = tops[t]; break }
+    if (!node) return null
+    for (var s = 0; s < info.steps.length; s++) {
+      var step = info.steps[s]
+      var kids = node.children || []
+      var next = kids[step.i] || null
+      if (next && step.name && next.name !== step.name) next = null
+      if (!next && step.name) {
+        var same = kids.filter(function (k) { return k.name === step.name })
+        if (same.length === 1) next = same[0]
+      }
+      if (!next) return null
+      node = next
+    }
+    return node
+  }
+  async function patchSubtree(old, pn, ctx) {
+    var parent = old.parent
+    var parentAuto = parent.type === 'FRAME' && parent.layoutMode !== 'NONE'
+    if (old.type === 'FRAME' && pn.type === 'frame') return await patchFrame(old, pn, parent, parentAuto, ctx)
+    var idx = parent.children.indexOf(old)
+    var made = await tryCreate(pn, parent, parentAuto, ctx)
+    if (!made) throw new Error('node pengganti gagal dibangun')
+    parent.insertChild(idx, made)
+    old.remove()
+    return made
+  }
   function canPatch(old, root) {
     if (!keyOf(old)) return false
     if (old.type === 'SECTION') return root.type === 'frame'
@@ -1320,6 +1351,7 @@ var PenBuilder = (function () {
     for (var r = 0; r < roots.length; r++) {
       var root = roots[r]
       var old = fixedOld
+      var subtree = false
       if (opts.mode === 'update') {
         // Ganti hasil impor yang sudah ada; kalau belum ada, impor sebagai baru.
         if (!ctx.existing) ctx.existing = indexMarked(page)
@@ -1351,13 +1383,19 @@ var PenBuilder = (function () {
           hits = [keep]
         }
         old = hits.length === 1 ? hits[0] : null
+        // Node di dalam layar: dicari lewat jalurnya dari root hasil impor (penanda asal hanya ada di root dan layar).
+        if (!old && opts.subtrees && opts.subtrees[root.id]) {
+          old = locateSubtree(page, opts.subtrees[root.id], opts.sourceFile, ctx)
+          if (old) subtree = true
+          else ctx.warn('"' + (root.name || root.id) + '" tidak ditemukan di dalam root ' + opts.subtrees[root.id].rootId + ' di Figma: susunannya sudah beda dari pen. Impor ulang root-nya.')
+        }
         // Hanya mengganti yang sudah ada di Figma: node pen yang belum punya pasangan dilewati, tidak diimpor baru.
         if (!old && opts.onlyExisting) {
           notFound.push({ source: root.id, name: root.name })
           continue
         }
         // Hasil impor yang isinya sudah diubah di Figma tidak ditimpa, kecuali diminta.
-        if (old && opts.overwriteEdited !== true && editedSinceImport(old)) {
+        if (old && !subtree && opts.overwriteEdited !== true && editedSinceImport(old)) {
           edited.push({ id: old.id, name: old.name, source: root.id })
           continue
         }
@@ -1374,7 +1412,10 @@ var PenBuilder = (function () {
       for (var bc = 0; bc < container.children.length; bc++) before[container.children[bc].id] = true
       var patched = false
       try {
-        if (old && opts.mode === 'update' && opts.patch === true && opts.inPlace !== false && canPatch(old, root)) {
+        if (subtree) {
+          made = await patchSubtree(old, root, ctx)
+          patched = true
+        } else if (old && opts.mode === 'update' && opts.patch !== false && opts.inPlace !== false && canPatch(old, root)) {
           made = await patchRoot(old, root, ctx)
           patched = true
         } else {
@@ -1424,10 +1465,17 @@ var PenBuilder = (function () {
         made.y = top
         cursorX += made.width + gap
       }
-      markSource(made, root.id, opts.sourceFile)
-      stampFingerprint(made)
-      try { made.setPluginData('penHash', root.penHash ? String(root.penHash) : '') } catch (e) {}
-      try { made.setPluginData('pk', subtreeKey(root)) } catch (e) {}
+      if (!subtree) {
+        markSource(made, root.id, opts.sourceFile)
+        stampFingerprint(made)
+        try { made.setPluginData('penHash', root.penHash ? String(root.penHash) : '') } catch (e) {}
+        try { made.setPluginData('pk', subtreeKey(root)) } catch (e) {}
+      } else {
+        // Isi induk-induknya ikut berubah: sidik subpohon mereka tidak berlaku lagi.
+        for (var anc = made.parent; anc && anc.type !== 'PAGE' && anc.type !== 'DOCUMENT'; anc = anc.parent) {
+          try { if (anc.getPluginData('pk')) anc.setPluginData('pk', '') } catch (e) {}
+        }
+      }
       // Layar di dalam section diganti: sidik isi section induknya ikut diperbarui, supaya tidak terbaca diubah orang.
       if (old) {
         for (var up = made.parent; up && up.type !== 'PAGE' && up.type !== 'DOCUMENT'; up = up.parent) {
@@ -1437,7 +1485,7 @@ var PenBuilder = (function () {
         }
       }
       var entry = { id: made.id, name: made.name, type: made.type, width: made.width, height: made.height }
-      if (old) { entry.replaced = replacedId; entry.inPlace = inPlace; if (patched) entry.patched = true }
+      if (old) { entry.replaced = replacedId; entry.inPlace = inPlace; if (patched) entry.patched = true; if (subtree) entry.subtreeOf = opts.subtrees[root.id].rootId }
       created.push(entry)
     }
 
