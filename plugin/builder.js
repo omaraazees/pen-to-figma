@@ -1111,8 +1111,16 @@ var PenBuilder = (function () {
     old.remove()
     return made
   }
+  // Bisa diperbarui bertahap kalau root atau bagian di dalamnya sudah punya sidik per layer. Root lama yang sidiknya
+  // hanya ada di dalam (misalnya karena bagiannya pernah diimpor satu per satu) tetap diperbarui bertahap: frame
+  // dicocokkan lewat sidik atau nama, jadi yang tidak berubah tidak dibangun ulang. Root tanpa sidik sama sekali
+  // dibangun ulang utuh sekali (lebih cepat daripada menelusuri), lalu sidiknya tercatat.
+  function hasMarks(node) {
+    if (keyOf(node)) return true
+    try { return node.findAllWithCriteria({ pluginData: { keys: ['pk'] } }).length > 0 } catch (e) { return false }
+  }
   function canPatch(old, root) {
-    if (!keyOf(old)) return false
+    if (!hasMarks(old)) return false
     if (old.type === 'SECTION') return root.type === 'frame'
     return old.type === 'FRAME' && root.type === 'frame'
   }
@@ -1284,7 +1292,7 @@ var PenBuilder = (function () {
           else {
             info.edited = editedSinceImport(fnode)
             // Sudah punya sidik per layer: update hanya membangun ulang bagian yang berubah.
-            info.patchable = !!keyOf(fnode)
+            info.patchable = hasMarks(fnode)
             orig.push(info)
           }
         }

@@ -185,6 +185,13 @@ test('builder: update hanya membangun ulang bagian yang berubah, id lain tetap',
   assert.ok(r2.reusedNodes >= 9)
   assert.equal(ids(sec).length, before.length)
 
+  // Root tanpa sidik (diimpor sebelum fitur ini) tapi isinya bersidik: tetap diperbarui bertahap.
+  sec.setPluginData('pk', '')
+  const r2b = await ctx.PB.build(tree('Testimoni baru'), { sourceFile: 'patch.pen', mode: 'update' })
+  assert.equal(r2b.created[0].patched, true)
+  assert.equal(r2b.nodes, 0)
+  assert.deepEqual(ids(mobile), mobileIds)
+
   // Anak dihapus dan ditambah: yang hilang dibuang, yang baru dibangun, urutan mengikuti pen.
   const t3 = tree('Testimoni baru')
   const sc1 = t3.roots[0].children[0]

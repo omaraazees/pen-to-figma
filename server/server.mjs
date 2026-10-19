@@ -389,6 +389,7 @@ server.registerTool(
     title: 'Impor node .pen ke Figma',
     description: [
       'Mengimpor satu atau beberapa node dari file .pen ke file Figma yang sedang terbuka (lewat plugin Pen to Figma).',
+      'Untuk desain yang sudah ada di Figma, pakai mode "update": hanya layer yang berubah yang dibangun ulang dan id tetap. Node id boleh node mana pun, termasuk bagian kecil di dalam layar (misalnya satu section review); impor bagian terkecil yang diminta, jangan root-nya. Untuk "semua perubahan terbaru" tanpa node id, pakai pen_sync.',
       'Library imports (alias seperti H:), komponen dan override, variabel, tema, ikon, dan gambar diselesaikan otomatis.',
       'Mode "new": hasil ditaruh di kanan semua isi page dengan jarak 600 px, atau di posisi kanvas pen kalau arrange="pen". Root frame tanpa layout yang berisi anak dijadikan Section (asSection).',
       'Mode "replace": mengganti satu node Figma (replaceNodeId, atau replaceSelection=true untuk node yang sedang dipilih) di posisi dan urutan yang sama; nama lama dipertahankan kecuali keepName=false.',
@@ -432,7 +433,9 @@ server.registerTool(
   {
     title: 'Impor hanya layar yang berubah',
     description: [
-      'Membandingkan isi tiap layar di file .pen dengan sidik yang disimpan di frame Figma saat impor terakhir, lalu hanya mengimpor ulang layar yang berubah, di tempat (id frame, posisi, dan nama di Figma tetap).',
+      'Pakai tool ini kalau pengguna minta "impor/push/sync semua perubahan terbaru" ke Figma untuk desain yang sudah pernah diimpor. Jangan pakai pen_import mode new atau replace untuk itu: keduanya membangun ulang dari nol dan mengganti id.',
+      'Membandingkan isi tiap layar di file .pen dengan sidik yang disimpan di frame Figma saat impor terakhir, lalu hanya memperbarui layar yang berubah, di tempat (id frame, posisi, dan nama di Figma tetap). Di dalam layar yang berubah, hanya layer yang berubah yang dibangun ulang.',
+      'Jalankan dryRun dulu kalau ingin melaporkan daftar perubahannya sebelum push. Pastikan pengguna sudah menyimpan file di pen.dev: yang dibaca adalah file di disk.',
       'Layar yang belum ada di Figma, kembar, atau sudah diubah orang di Figma tidak disentuh dan dilaporkan.',
       'Frame dari impor sebelum fitur ini belum punya sidik: dianggap berubah, kecuali assumeCurrent=true (sidik dicatat tanpa impor, artinya Figma dianggap sudah sesuai pen).',
       'Perubahan di luar layar (judul atau caption section) tidak ikut; untuk itu pakai pen_import mode update pada root.',

@@ -9,6 +9,8 @@ Claude Code ──MCP──► server pen-to-figma (lokal) ──websocket :3056
                      baca .pen + library, ikon, gambar               bangun layer (font lokal seperti Gilroy terbaca)
 ```
 
+Aturan kerja untuk agen (kapan sync, kapan update satu node, kapan impor baru) ada di `AGENTS.md`.
+
 ## Pasang (sekali)
 
 1. Clone repo ini ke `~/Developer/Figma Plugin/pen-to-figma` (atau `git pull` kalau sudah ada):
