@@ -102,6 +102,8 @@ async function handle(msg) {
       result = PenBuilder.cachedImages(msg.keys || [])
     } else if (msg.action === 'lookup') {
       result = await PenBuilder.lookup(msg.ids || [], msg.opts || {})
+    } else if (msg.action === 'stampKeys') {
+      result = await PenBuilder.stampKeys(msg.items || [])
     } else if (msg.action === 'stamp') {
       result = await PenBuilder.stamp(msg.items || [])
     } else if (msg.action === 'signature') {

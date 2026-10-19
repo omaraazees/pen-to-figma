@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = '8a3a6f43'
+var PEN_BUILD = '82a2a92a'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -1626,7 +1626,7 @@ var PenBuilder = (function () {
       found[ids[i]] = list.map(function (n) {
         var h = ''
         try { h = n.getPluginData('penHash') || '' } catch (e) {}
-        return { id: n.id, name: n.name, parent: n.parent ? n.parent.name : null, penHash: h, edited: editedSinceImport(n) }
+        return { id: n.id, name: n.name, parent: n.parent ? n.parent.name : null, penHash: h, keyed: !!keyOf(n), edited: editedSinceImport(n) }
       })
     }
     return { found: found, page: { id: page.id, name: page.name } }
@@ -1645,7 +1645,42 @@ var PenBuilder = (function () {
     return { stamped: done }
   }
 
-  return { build: build, arrange: arrange, lookup: lookup, stamp: stamp, cachedImages: cachedImages, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
+  // Sidik per layer untuk hasil impor lama yang isinya masih sama dengan pen (sidik layarnya cocok): pohon Figma dan
+  // pohon pen ditelusuri bersama dan sidik dicatat tanpa membangun ulang apa pun. Frame hanya diberi sidik kalau
+  // seluruh isinya cocok (jumlah anak, tipe, nama); bagian yang tidak cocok dibiarkan tanpa sidik, jadi nanti
+  // diperiksa ulang, bukan dipakai mentah-mentah.
+  var STAMP_TYPES = { frame: ['FRAME', 'SECTION'], text: ['TEXT'], rectangle: ['RECTANGLE'], ellipse: ['ELLIPSE'], polygon: ['POLYGON'], line: ['LINE'],
+    path: ['FRAME', 'VECTOR', 'BOOLEAN_OPERATION'], icon: ['FRAME', 'VECTOR', 'GROUP', 'BOOLEAN_OPERATION', 'INSTANCE'], group: ['GROUP', 'FRAME'] }
+  function stampTree(f, pn) {
+    var allowed = STAMP_TYPES[pn.type]
+    if (!f || f.removed || !allowed || allowed.indexOf(f.type) < 0) return { n: 0, ok: false }
+    var n = 0, ok = true
+    if (pn.type === 'frame' || pn.type === 'group') {
+      var kids = pn.children || [], fk = 'children' in f ? f.children : []
+      if (fk.length !== kids.length) ok = false
+      else {
+        for (var i = 0; i < kids.length; i++) {
+          if (kids[i].type !== 'text' && kids[i].name && fk[i].name !== String(kids[i].name)) { ok = false; continue }
+          var r = stampTree(fk[i], kids[i])
+          n += r.n
+          if (!r.ok) ok = false
+        }
+      }
+    }
+    if (ok) { try { f.setPluginData('pk', subtreeKey(pn)); n++ } catch (e) { ok = false } }
+    return { n: n, ok: ok }
+  }
+  async function stampKeys(items) {
+    var out = []
+    for (var i = 0; i < items.length; i++) {
+      var f = await figma.getNodeByIdAsync(items[i].id)
+      var r = f ? stampTree(f, items[i].root) : { n: 0, ok: false }
+      out.push({ id: items[i].id, layers: r.n, complete: r.ok })
+    }
+    return { stamped: out }
+  }
+
+  return { build: build, arrange: arrange, lookup: lookup, stamp: stamp, stampKeys: stampKeys, cachedImages: cachedImages, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
 })()
 
 // Sisi sandbox plugin: menerima perintah dari UI (yang tersambung ke server MCP lewat websocket)
@@ -1752,6 +1787,8 @@ async function handle(msg) {
       result = PenBuilder.cachedImages(msg.keys || [])
     } else if (msg.action === 'lookup') {
       result = await PenBuilder.lookup(msg.ids || [], msg.opts || {})
+    } else if (msg.action === 'stampKeys') {
+      result = await PenBuilder.stampKeys(msg.items || [])
     } else if (msg.action === 'stamp') {
       result = await PenBuilder.stamp(msg.items || [])
     } else if (msg.action === 'signature') {

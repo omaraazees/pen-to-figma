@@ -42,7 +42,7 @@ var $ = function (id) { return document.getElementById(id) }
 // ── Status ──────────────────────────────────────────────────────────────────
 // Panel sengaja hanya menampilkan satu status. Rincian impor (layer, peringatan, galat) dibaca Claude dari hasil tool.
 var LABEL = { on: 'Tersambung', busy: 'Mengimpor', error: 'Gagal', off: 'Belum tersambung' }
-var ACTION_LABEL = { import: 'Mengimpor', arrange: 'Merapikan', focus: 'Menuju layer', lookup: 'Membandingkan', stamp: 'Mencatat', export: 'Mengekspor', signature: 'Memeriksa' }
+var ACTION_LABEL = { import: 'Mengimpor', arrange: 'Merapikan', focus: 'Menuju layer', lookup: 'Membandingkan', stamp: 'Mencatat', stampKeys: 'Mencatat', export: 'Mengekspor', signature: 'Memeriksa' }
 // Permintaan yang sudah dikirim ke sandbox dan belum dijawab: id -> { action, started, total, done }
 var inflight = {}
 var order = []

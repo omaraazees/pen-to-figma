@@ -18,6 +18,8 @@ dan link ke section atau layar bisa putus.
 - Mode `update` hanya membangun ulang layer yang berubah; sisanya dipakai apa adanya dan id tetap. Hasil impor
   lama tanpa sidik per layer dibangun ulang utuh sekali, sesudah itu bertahap.
 - Jangan pakai mode `new` atau `replace` untuk desain yang sudah ada di Figma.
+- Laporan sync memuat `figmaNodesCreated` dan `reusedLayers`. Kalau yang dibangun jauh lebih banyak dari yang diubah
+  Umar, sebutkan itu dan cari penyebabnya; jangan melaporkan push sebagai berhasil tanpa angka ini.
 
 ## Sebelum push
 

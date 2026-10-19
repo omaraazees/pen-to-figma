@@ -207,3 +207,29 @@ test('builder: update hanya membangun ulang bagian yang berubah, id lain tetap',
   assert.ok(!r4.created[0].patched)
   sec.remove()
 })
+
+test('builder: impor lama tanpa sidik per layer diberi sidik tanpa dibangun ulang, lalu update bertahap', async () => {
+  const tree = (title) => ({ roots: [{ id: 'OLD1', type: 'frame', name: 'Layar lama', layout: 'vertical', width: 800, height: 'fit_content', children: [
+    { id: 'O1', type: 'frame', name: 'Header', layout: 'horizontal', width: 'fill_container', height: 60, children: [{ id: 'O1t', type: 'text', name: 'Logo', content: 'Logo', fontFamily: 'Inter', fontSize: 14 }] },
+    { id: 'O2', type: 'frame', name: 'Body', layout: 'vertical', width: 'fill_container', height: 'fit_content', children: [{ id: 'O2t', type: 'text', name: 'Judul', content: title, fontFamily: 'Inter', fontSize: 24 }] },
+  ] }], icons: {}, images: {} })
+  const r1 = await ctx.PB.build(tree('Lama'), { sourceFile: 'lama.pen', mode: 'new' })
+  const scr = page.children.find((c) => c.id === r1.created[0].id)
+  // Tiru impor dari versi sebelum sidik per layer: semua sidik dibuang.
+  for (const n of [scr, ...scr.findAll()]) n._pd.pk = ''
+  const header = scr.children[0], logo = header.children[0]
+  const st = await ctx.PB.stampKeys([{ id: scr.id, root: tree('Lama').roots[0] }])
+  assert.equal(st.stamped[0].complete, true)
+  assert.equal(st.stamped[0].layers, 5)
+  const r2 = await ctx.PB.build(tree('Baru'), { sourceFile: 'lama.pen', mode: 'update' })
+  assert.equal(r2.created[0].patched, true)
+  assert.equal(r2.nodes, 1, 'hanya judul yang dibangun')
+  assert.equal(scr.children[0], header)
+  assert.equal(header.children[0], logo)
+  assert.equal(scr.children[1].children[0].characters, 'Baru')
+  // Isi yang tidak cocok (layer tambahan di Figma) tidak diberi sidik di frame itu.
+  scr.children[1].appendChild(figma.createRectangle())
+  const st2 = await ctx.PB.stampKeys([{ id: scr.id, root: tree('Baru').roots[0] }])
+  assert.equal(st2.stamped[0].complete, false)
+  scr.remove()
+})

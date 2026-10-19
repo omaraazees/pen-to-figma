@@ -438,6 +438,7 @@ server.registerTool(
       'Jalankan dryRun dulu kalau ingin melaporkan daftar perubahannya sebelum push. Pastikan pengguna sudah menyimpan file di pen.dev: yang dibaca adalah file di disk.',
       'Layar yang belum ada di Figma, kembar, atau sudah diubah orang di Figma tidak disentuh dan dilaporkan.',
       'Frame dari impor sebelum fitur ini belum punya sidik: dianggap berubah, kecuali assumeCurrent=true (sidik dicatat tanpa impor, artinya Figma dianggap sudah sesuai pen).',
+      'Layar yang tidak berubah tapi diimpor sebelum ada sidik per layer otomatis diberi sidik per layer tanpa dibangun ulang (keyed), supaya perubahan berikutnya bertahap.',
       'Perubahan di luar layar (judul atau caption section) tidak ikut; untuk itu pakai pen_import mode update pada root.',
     ].join(' '),
     inputSchema: {
@@ -471,14 +472,23 @@ server.registerTool(
       const look = await bridge.request('lookup', { ids: [...screens.map((x) => x.id), ...norm.roots.map((r) => r.id)], opts: { sourceFile } }, { timeoutMs: LONG_TIMEOUT })
       const found = look.found ?? {}
 
-      const out = { changed: [], unchanged: 0, stamped: [], notInFigma: [], duplicates: [], editedSkipped: [], outsideScreensChanged: [] }
+      const out = { changed: [], unchanged: 0, stamped: [], keyed: [], notInFigma: [], duplicates: [], editedSkipped: [], outsideScreensChanged: [] }
       const toStamp = []
+      const toKey = []
+      const rootOf = (id) => norm.roots.find((r) => r.id === id)
+      const screenNode = (sc) => (sc.root.children ?? []).find((c) => c.id === sc.id)
       for (const sc of screens) {
         const targets = found[sc.id] ?? []
         if (!targets.length) { out.notInFigma.push({ id: sc.id, name: sc.name }); continue }
         if (targets.length > 1) { out.duplicates.push({ id: sc.id, name: sc.name, figma: targets.map((t) => t.id) }); continue }
         const t = targets[0]
-        if (t.penHash === sc.hash) { out.unchanged++; continue }
+        if (t.penHash === sc.hash) {
+          out.unchanged++
+          // Isi masih sama dengan pen tapi belum punya sidik per layer (impor lama): catat sidiknya sekarang, supaya
+          // perubahan berikutnya di layar ini diperbarui bertahap, bukan dibangun ulang.
+          if (!t.keyed && !t.edited) toKey.push({ id: t.id, root: sc.root ? screenNode(sc) : rootOf(sc.id) })
+          continue
+        }
         if (t.edited && !args.overwriteEdited) { out.editedSkipped.push({ id: sc.id, name: sc.name, figma: t.id }); continue }
         if (!t.penHash && args.assumeCurrent) { toStamp.push({ id: t.id, penHash: sc.hash }); out.stamped.push({ id: sc.id, name: sc.name, figma: t.id }); continue }
         out.changed.push({ id: sc.id, name: sc.name, figma: t.id, reason: t.penHash ? 'isi berubah' : 'belum ada sidik' })
@@ -494,6 +504,24 @@ server.registerTool(
       if (args.dryRun) return text({ dryRun: true, ...out, page: look.page })
 
       if (toStamp.length) await bridge.request('stamp', { items: toStamp }, { timeoutMs: LONG_TIMEOUT })
+      if (toKey.length) {
+        // Sidik per layer dihitung dari pohon yang sama dengan yang dikirim saat impor (font pengganti dan revisi gambar).
+        fontUsage(norm.roots, args.fontMap)
+        markImageRevisions(norm.roots, await imageKeysOf(norm.images))
+        let batch = [], size = 0
+        const flush = async () => {
+          if (!batch.length) return
+          const r = await bridge.request('stampKeys', { items: batch }, { timeoutMs: LONG_TIMEOUT })
+          for (const x of r.stamped ?? []) out.keyed.push(x)
+          batch = []; size = 0
+        }
+        for (const item of toKey) {
+          const n = countTree(item.root)
+          if (size && size + n > CHUNK_NODES) await flush()
+          batch.push(item); size += n
+        }
+        await flush()
+      }
       let imported = null
       if (out.changed.length) {
         imported = await runImport({
@@ -513,7 +541,7 @@ server.registerTool(
       if (rootStamp.length) await bridge.request('stamp', { items: rootStamp }, { timeoutMs: LONG_TIMEOUT })
       return text({
         ...out,
-        imported: imported ? { created: imported.created.length, figmaNodesCreated: imported.figmaNodesCreated, notFound: imported.notFound, editedSkipped: imported.editedSkipped } : null,
+        imported: imported ? { created: imported.created.length, figmaNodesCreated: imported.figmaNodesCreated, reusedLayers: imported.timing?.inPlugin?.reusedLayers ?? 0, patched: imported.created.filter((c) => c.patched).length, seconds: Math.round((imported.timing?.total ?? 0) / 100) / 10, notFound: imported.notFound, editedSkipped: imported.editedSkipped } : null,
         warnings: imported?.warnings ?? [],
         page: look.page,
       })

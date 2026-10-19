@@ -206,6 +206,21 @@ teks testimoni di "Landing page - Creative" (LinkedIn Parser) membuat sync memba
   51 layer dibangun, 11.369 dipakai ulang, 13 detik, lalu dikembalikan dan sidik akhirnya identik dengan awal.
   Sebelumnya 55 detik dan 11.810 layer. Impor `KMx84` saja: 2 detik, sidik seluruh landing page (26.477 layer) tetap.
 
+## 13. Sync pertama pada impor lama tetap membangun ulang hampir semuanya
+
+**Terbukti, sudah diperbaiki (19 Okt 2026).** Di sesi lain, sync sesudah merapikan ikon membangun 19.503 layer di
+LinkedIn Parser, padahal yang berubah hanya ikon. Bagian yang diimpor sebelum ada sidik per layer tidak bisa
+dikenali sebagai sama, jadi semua teks dan ikonnya dibangun ulang (frame tetap dipakai ulang lewat nama).
+
+- Perbaikan: `pen_sync` memberi sidik per layer pada layar yang isinya masih sama dengan pen tapi belum punya sidik
+  (`stampKeys`): pohon Figma dan pen ditelusuri bersama, tidak ada yang dibangun. Frame hanya diberi sidik kalau
+  seluruh isinya cocok (jumlah anak, tipe, nama), jadi isi yang sudah diubah orang tidak ikut dianggap sama.
+- Uji di Figma: Creative 11.810 layer diberi sidik dalam 1,9 detik, landing page 25.538 layer dalam 3,3 detik, lalu
+  update tanpa perubahan membangun 0 layer di keduanya. Uji builder: "impor lama tanpa sidik per layer diberi sidik".
+- Laporan `pen_sync` kini memuat `reusedLayers`, `patched`, dan `seconds`, supaya impor ulang besar langsung terlihat.
+- Yang tetap tidak bisa: layar lama yang isinya sudah berubah sebelum sidiknya dicatat. Layar itu dibangun ulang
+  bertahap sekali (frame dipakai ulang, teks dan ikon dibangun), sesudah itu bertahap penuh.
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:
