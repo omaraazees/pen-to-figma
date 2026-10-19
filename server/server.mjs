@@ -252,7 +252,7 @@ async function runImport(args, extra) {
       const norm = await normalize(file, args.nodeIds)
       // Mode update untuk node di dalam layar (bukan level atas): plugin perlu jalur dari root hasil impor ke node itu,
       // karena penanda asal hanya ada di root dan layar. Jalurnya diambil dari hasil normalisasi root yang sama.
-      const subtrees = args.mode === 'update' && !args.dryRun ? await subtreePaths(file, norm.roots) : null
+      const subtrees = args.mode === 'update' ? await subtreePaths(file, norm.roots) : null
       if (!norm.roots.length) throw new Error(['Tidak ada node yang bisa diimpor.', ...norm.warnings].join('\n'))
       const fontInfo = await fontReport(fontUsage(norm.roots, args.fontMap))
       // Sidik isi pen per root dan per layar, disimpan plugin di frame hasil impor, dipakai pen_sync.

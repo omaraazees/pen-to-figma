@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = '71bfd03f'
+var PEN_BUILD = '720dcae7'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -1274,6 +1274,10 @@ var PenBuilder = (function () {
       var plan = []
       for (var dr = 0; dr < roots.length; dr++) {
         var found = findExisting(page, roots[dr], opts.sourceFile, opts.matchByName === true, index)
+        if (!found.length && opts.subtrees && opts.subtrees[roots[dr].id]) {
+          var inner = locateSubtree(page, opts.subtrees[roots[dr].id], opts.sourceFile, ctx)
+          if (inner) found = [inner]
+        }
         var orig = [], copyList = []
         for (var df = 0; df < found.length; df++) {
           var fnode = found[df]
@@ -1281,6 +1285,8 @@ var PenBuilder = (function () {
           if (sourceOf(fnode) && !isOriginal(fnode)) copyList.push(info)
           else {
             info.edited = editedSinceImport(fnode)
+            // Sudah punya sidik per layer: update hanya membangun ulang bagian yang berubah.
+            info.patchable = !!keyOf(fnode)
             orig.push(info)
           }
         }
@@ -1662,14 +1668,19 @@ function layoutSignature(root) {
   var n = 0, h = 2166136261
   function walk(x) { n++; h = fnv(entry(x), h); if ('children' in x) for (var i = 0; i < x.children.length; i++) walk(x.children[i]) }
   walk(root)
-  var kids = []
+  var kids = [], kidInfo = []
   if ('children' in root) for (var k = 0; k < root.children.length; k++) {
     var c = root.children[k], hh = 2166136261
     var w2 = function (x) { hh = fnv(entry(x), hh); if ('children' in x) for (var j = 0; j < x.children.length; j++) w2(x.children[j]) }
     w2(c)
     kids.push(c.name + ':' + hh)
+    var pk = ''
+    try { pk = c.getPluginData('pk') || '' } catch (e) {}
+    kidInfo.push({ id: c.id, name: c.name, type: c.type, w: c.width, h: c.height, pk: pk })
   }
-  return { name: root.name, w: root.width, h: root.height, n: n, sig: h, kids: kids }
+  var rootPk = ''
+  try { rootPk = root.getPluginData('pk') || '' } catch (e) {}
+  return { name: root.name, w: root.width, h: root.height, n: n, sig: h, pk: rootPk, kids: kids, kidInfo: kidInfo }
 }
 
 figma.on('selectionchange', function () { post({ type: 'info', info: info() }) })

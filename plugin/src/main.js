@@ -26,14 +26,19 @@ function layoutSignature(root) {
   var n = 0, h = 2166136261
   function walk(x) { n++; h = fnv(entry(x), h); if ('children' in x) for (var i = 0; i < x.children.length; i++) walk(x.children[i]) }
   walk(root)
-  var kids = []
+  var kids = [], kidInfo = []
   if ('children' in root) for (var k = 0; k < root.children.length; k++) {
     var c = root.children[k], hh = 2166136261
     var w2 = function (x) { hh = fnv(entry(x), hh); if ('children' in x) for (var j = 0; j < x.children.length; j++) w2(x.children[j]) }
     w2(c)
     kids.push(c.name + ':' + hh)
+    var pk = ''
+    try { pk = c.getPluginData('pk') || '' } catch (e) {}
+    kidInfo.push({ id: c.id, name: c.name, type: c.type, w: c.width, h: c.height, pk: pk })
   }
-  return { name: root.name, w: root.width, h: root.height, n: n, sig: h, kids: kids }
+  var rootPk = ''
+  try { rootPk = root.getPluginData('pk') || '' } catch (e) {}
+  return { name: root.name, w: root.width, h: root.height, n: n, sig: h, pk: rootPk, kids: kids, kidInfo: kidInfo }
 }
 
 figma.on('selectionchange', function () { post({ type: 'info', info: info() }) })

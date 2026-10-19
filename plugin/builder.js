@@ -1272,6 +1272,10 @@ var PenBuilder = (function () {
       var plan = []
       for (var dr = 0; dr < roots.length; dr++) {
         var found = findExisting(page, roots[dr], opts.sourceFile, opts.matchByName === true, index)
+        if (!found.length && opts.subtrees && opts.subtrees[roots[dr].id]) {
+          var inner = locateSubtree(page, opts.subtrees[roots[dr].id], opts.sourceFile, ctx)
+          if (inner) found = [inner]
+        }
         var orig = [], copyList = []
         for (var df = 0; df < found.length; df++) {
           var fnode = found[df]
@@ -1279,6 +1283,8 @@ var PenBuilder = (function () {
           if (sourceOf(fnode) && !isOriginal(fnode)) copyList.push(info)
           else {
             info.edited = editedSinceImport(fnode)
+            // Sudah punya sidik per layer: update hanya membangun ulang bagian yang berubah.
+            info.patchable = !!keyOf(fnode)
             orig.push(info)
           }
         }
