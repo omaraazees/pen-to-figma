@@ -183,6 +183,25 @@ menutupi teks "Emily" dan "New York". Di pen badge itu ada di kanan teks.
   impor ulang section Creative (`update`, `inPlace`), 40 badge Valid tidak ada lagi yang absolut dan id section
   tetap.
 
+## 12. Perubahan kecil membangun ulang seluruh section
+
+**Terbukti, perbaikan ada tapi belum diuji di Figma (19 Okt 2026), jadi masih mati secara bawaan.** Mengubah satu
+teks testimoni di "Landing page - Creative" (LinkedIn Parser) membuat sync membangun ulang 11.810 layer.
+
+- Penyebab: `pen_sync` hanya mengenali layar satu tingkat di bawah root tanpa auto layout. Root yang susunannya
+  root, flow row, frame Screens, lalu layar dianggap satu layar utuh, dan update di tempat (`adoptFrame`)
+  membuang semua anak lama lalu memasukkan hasil bangun baru.
+- Perbaikan: tiap layer hasil impor diberi sidik isi subpohon (`pk`). Dengan `patch: true`, update menelusuri
+  pohon lama bersama pohon pen: bagian yang sidiknya sama dipakai apa adanya, frame yang berubah diperbarui di
+  tempat (id tetap), hanya layer yang berubah yang dibangun ulang. Bagian fill di induk tanpa auto layout tidak
+  dipakai ulang karena ukurannya dihitung saat dibangun. Node yang memakai gambar lokal diberi revisi berkas
+  (`imageRev`) supaya gambar yang diganti di tempat ikut terbaca.
+- Hasil impor sebelum build ini belum punya sidik per layer: update pertama tetap membangun ulang utuh sekali dan
+  mencatat sidiknya.
+- Uji: `test/builder.test.mjs` "update hanya membangun ulang bagian yang berubah, id lain tetap".
+- Sebelum dinyalakan bawaan: uji di file Untitled (impor Landing page - Creative, ubah satu teks di salinan pen,
+  sync, bandingkan sidik tata letak dengan impor penuh).
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:

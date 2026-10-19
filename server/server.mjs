@@ -208,6 +208,21 @@ async function imageKeysOf(urls) {
   return keys
 }
 
+// Sync bertahap mengenali bagian yang tidak berubah dari isinya. Gambar lokal dirujuk lewat path, jadi node yang
+// memakai gambar diberi revisi berkasnya (path, ukuran, waktu ubah) supaya gambar yang diganti di tempat ikut terbaca.
+function markImageRevisions(roots, imageKeys) {
+  const urls = Object.keys(imageKeys)
+  if (!urls.length) return
+  const walk = (n) => {
+    const { children, ...own } = n
+    const json = JSON.stringify(own)
+    const revs = urls.filter((u) => json.includes(u)).map((u) => imageKeys[u])
+    if (revs.length) n.imageRev = revs.join(',')
+    for (const c of children ?? []) walk(c)
+  }
+  roots.forEach(walk)
+}
+
 async function runImport(args, extra) {
       const timing = {}
       const t0 = Date.now()
@@ -231,6 +246,7 @@ async function runImport(args, extra) {
           cachedKeys = new Set(r.have ?? [])
         } catch { /* plugin lama: kirim semua */ }
       }
+      markImageRevisions(norm.roots, imageKeys)
       const needImages = new Set([...norm.images].filter((u) => !cachedKeys.has(imageKeys[u])))
       const [ic, im] = args.dryRun ? [{ icons: {}, failed: [] }, { images: {}, failed: [] }] : await Promise.all([fetchIcons(norm.icons), readImages(needImages)])
       timing.assets = Date.now() - tAssets
@@ -248,6 +264,7 @@ async function runImport(args, extra) {
         overwriteEdited: args.overwriteEdited,
         focus: args.focus,
         inPlace: args.inPlace,
+        patch: args.patch,
         dryRun: args.dryRun,
         onlyExisting: args.onlyExisting,
         sourceFile: path.basename(file),
@@ -368,6 +385,7 @@ server.registerTool(
       onlyExisting: z.boolean().optional().describe('Mode update: hanya ganti node yang sudah ada di Figma; node pen tanpa pasangan dilewati (notFound), tidak diimpor baru. Cocok untuk push per layar ke frame yang sudah diatur di Figma'),
       cloneRepeats: z.boolean().optional().describe('Bagian identik yang berulang (sidebar, header, kartu) cukup dibangun sekali lalu disalin. Default true; false membangun semuanya satu per satu'),
       inPlace: z.boolean().optional().describe('Mode replace dan update: ganti isi di dalam section atau frame lama supaya id node dan tautan Figma ke section serta layar di dalamnya tidak berubah. Default true; false membuat node baru (id berubah)'),
+      patch: z.boolean().optional().describe('Mode update: hanya bagian yang berubah yang dibangun ulang; bagian lain dipakai apa adanya dengan id tetap. Hanya berlaku untuk hasil impor yang sudah punya sidik per layer (diimpor sejak build ini). Default false selama belum diuji di Figma'),
       focus: z.boolean().optional().describe('Geser layar Figma ke hasil impor. Default otomatis: hanya kalau hasilnya sampai 3000 layer. Pakai false untuk impor beruntun'),
       overwriteEdited: z.boolean().optional().describe('Mode update: tetap timpa hasil impor yang isinya sudah diubah orang di Figma (jumlah layer atau teks berbeda dari saat diimpor). Default false: dilewati dan dilaporkan di editedSkipped'),
       matchByName: z.boolean().optional().describe('Mode update: ikut cocokkan node tanpa penanda lewat nama yang persis sama (untuk section lama atau buatan alat lain). Default false: hanya node buatan plugin ini yang disentuh'),
@@ -398,6 +416,7 @@ server.registerTool(
       nodeIds: z.array(z.string()).optional().describe('Root atau layar pen yang dicek; default semua node level atas'),
       dryRun: z.boolean().optional().describe('Hanya laporkan apa yang berubah, tanpa impor'),
       assumeCurrent: z.boolean().optional().describe('Frame tanpa sidik dianggap sudah sesuai pen: sidiknya dicatat, tidak diimpor'),
+      patch: z.boolean().optional().describe('Di dalam layar yang berubah, hanya bagian yang berubah yang dibangun ulang (id lain tetap). Default false selama belum diuji di Figma'),
       overwriteEdited: z.boolean().optional().describe('Tetap timpa layar yang isinya sudah diubah orang di Figma'),
       fontMap: z.record(z.string()).optional().describe('Ganti keluarga font saat impor, sama seperti di pen_import'),
     },
@@ -449,7 +468,7 @@ server.registerTool(
       let imported = null
       if (out.changed.length) {
         imported = await runImport({
-          file: args.file, nodeIds: out.changed.map((c) => c.id), mode: 'update', onlyExisting: true, focus: false,
+          file: args.file, nodeIds: out.changed.map((c) => c.id), mode: 'update', onlyExisting: true, focus: false, patch: args.patch,
           overwriteEdited: args.overwriteEdited, fontMap: args.fontMap,
         }, extra)
       }

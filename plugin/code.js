@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = '193c795c'
+var PEN_BUILD = '14e84d75'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -330,6 +330,8 @@ var PenBuilder = (function () {
     this.hashes = {}
     this.made = 0
     this.lost = 0
+    this.reused = 0
+    this.patched = 0
     this.timing = {}
     this.iconTemplates = {}
     this.fontUse = {}
@@ -480,7 +482,12 @@ var PenBuilder = (function () {
           }
         }
       }
-      if (!out) out = await createNode(pn, parent, parentAuto, ctx)
+      if (!out) {
+        out = await createNode(pn, parent, parentAuto, ctx)
+        // Sidik isi subpohon, dipakai sync bertahap untuk mengenali bagian yang tidak berubah. Salinan ikut membawa
+        // sidik templatnya, dan itu benar karena isinya identik.
+        if (out) try { out.setPluginData('pk', subtreeKey(pn)) } catch (e) {}
+      }
       if (out && ckey && (!SUBTREES.map[ckey] || SUBTREES.map[ckey].node.removed)) SUBTREES.map[ckey] = { node: out, w: out.width, h: out.height }
     } catch (e) {
       if (e && e.penAbort) throw e
@@ -953,6 +960,7 @@ var PenBuilder = (function () {
         oc.name = nc.name
         // Sidik isi pen ikut pindah dari hasil bangun baru ke layar lama.
         try { oc.setPluginData('penHash', nc.getPluginData('penHash') || '') } catch (e) {}
+        try { oc.setPluginData('pk', nc.getPluginData('pk') || '') } catch (e) {}
         old.appendChild(oc)
         oc.x = nc.x
         oc.y = nc.y
@@ -963,6 +971,121 @@ var PenBuilder = (function () {
       }
     }
     for (var r = 0; r < olds.length; r++) if (!kept[olds[r].id] && !olds[r].removed) olds[r].remove()
+  }
+
+  // ── Sync bertahap ────────────────────────────────────────────────────────
+  // Hasil impor yang sudah punya sidik isi per layer tidak dibangun ulang utuh. Pohon lama ditelusuri bersama pohon
+  // pen: bagian yang sidiknya sama dipakai apa adanya (id tetap), frame yang berubah diperbarui di tempat, dan hanya
+  // layer yang memang berubah yang dibangun ulang. Satu teks yang diubah tidak lagi membangun ulang seluruh section.
+  function keyOf(node) {
+    try { return node.getPluginData('pk') || '' } catch (e) { return '' }
+  }
+  // Bagian berukuran fill di induk tanpa auto layout ukurannya dihitung saat dibangun, jadi hanya aman dipakai ulang
+  // kalau induknya auto layout (Figma menghitung ulang sendiri).
+  function reusable(pn, parentAuto) {
+    if (parentAuto && pn.layoutPosition !== 'absolute') return true
+    var fw = parseSize(pn.width), fh = parseSize(pn.height)
+    return !((fw && fw.kind === 'fill') || (fh && fh.kind === 'fill'))
+  }
+  function placeFromPen(node, pn, parentAuto) {
+    if (parentAuto && pn.layoutPosition !== 'absolute') return
+    node.x = Number(pn.x) || 0
+    node.y = Number(pn.y) || 0
+  }
+  var OWN_LAYOUT_PROPS = LAYOUT_PROPS.filter(function (p) { return p !== 'primaryAxisSizingMode' && p !== 'counterAxisSizingMode' })
+
+  async function patchChildren(old, kids, auto, ctx) {
+    var olds = old.children.slice()
+    var byKey = {}, byName = {}
+    for (var i = 0; i < olds.length; i++) {
+      var k = keyOf(olds[i])
+      if (!k) continue
+      ;(byKey[k] = byKey[k] || []).push(olds[i])
+      ;(byName[olds[i].name] = byName[olds[i].name] || []).push(olds[i])
+    }
+    var used = {}, out = new Array(kids.length), kept = new Array(kids.length)
+    function take(list) {
+      while (list && list.length) { var o = list.shift(); if (!used[o.id] && !o.removed) { used[o.id] = true; return o } }
+      return null
+    }
+    // Pertama: layer yang isinya sama persis dipakai ulang.
+    for (var a = 0; a < kids.length; a++) {
+      if (!reusable(kids[a], auto)) continue
+      var same = take(byKey[subtreeKey(kids[a])])
+      if (same) { out[a] = same; kept[a] = true; ctx.reused += kids[a].__n || 1 }
+    }
+    // Lalu: frame yang berubah dicocokkan dengan frame lama bernama sama (atau di urutan yang sama) dan diperbarui di
+    // tempat. Sisanya dibangun baru.
+    for (var b = 0; b < kids.length; b++) {
+      if (out[b]) continue
+      var pn = kids[b]
+      var match = null
+      if (pn.type === 'frame') {
+        match = take((byName[pn.name || ''] || []).filter(function (o) { return o.type === 'FRAME' }))
+        if (!match && olds[b] && !used[olds[b].id] && olds[b].type === 'FRAME' && keyOf(olds[b])) { match = olds[b]; used[match.id] = true }
+      }
+      out[b] = match ? await patchFrame(match, pn, old, auto, ctx) : await tryCreate(pn, old, auto, ctx)
+    }
+    for (var r = 0; r < olds.length; r++) if (!used[olds[r].id] && !olds[r].removed) olds[r].remove()
+    var at = 0
+    for (var c = 0; c < kids.length; c++) {
+      if (!out[c]) continue
+      if (old.children[at] !== out[c]) old.insertChild(at, out[c])
+      if (kept[c]) placeFromPen(out[c], kids[c], auto)
+      at++
+    }
+    return out
+  }
+
+  async function patchFrame(old, pn, parent, parentAuto, ctx) {
+    // Properti frame ini sendiri diambil dari frame kosong yang dibangun di induk yang sama, supaya ukuran fill dan
+    // posisi absolut dihitung dalam konteks yang benar. Anak-anaknya ditelusuri terpisah.
+    var shallow = {}
+    for (var k in pn) if (k !== 'children' && k.charAt(0) !== '_') shallow[k] = pn[k]
+    shallow.children = []
+    var made = await createNode(shallow, parent, parentAuto, ctx)
+    ctx.made--
+    if (!made) return await tryCreate(pn, parent, parentAuto, ctx)
+    old.name = made.name
+    copyProps(old, made, LOOK_PROPS)
+    copyProps(old, made, OWN_LAYOUT_PROPS)
+    await patchChildren(old, pn.children || [], hasLayout(pn), ctx)
+    try { old.resize(Math.max(0.01, made.width), Math.max(0.01, made.height)) } catch (e) {}
+    copyProps(old, made, ['primaryAxisSizingMode', 'counterAxisSizingMode'])
+    copyProps(old, made, CHILD_PROPS)
+    if (!(parentAuto && pn.layoutPosition !== 'absolute')) { old.x = made.x; old.y = made.y }
+    made.remove()
+    try { old.setPluginData('pk', subtreeKey(pn)) } catch (e) {}
+    ctx.patched++
+    return old
+  }
+
+  // Root: section atau frame. Posisi root di kanvas tidak diubah.
+  async function patchRoot(old, root, ctx) {
+    if (old.type === 'SECTION') {
+      var w = initialDim(parseSize(root.width), old.width), h = initialDim(parseSize(root.height), old.height)
+      try { old.resizeWithoutConstraints(Math.max(1, w), Math.max(1, h)) } catch (e) {}
+      old.fills = makePaints(root.fill, ctx)
+      var kids = root.children || []
+      var out = await patchChildren(old, kids, false, ctx)
+      for (var i = 0; i < kids.length; i++) {
+        if (!out[i]) continue
+        markSource(out[i], kids[i].id, ctx.opts.sourceFile)
+        if (kids[i].penHash) try { out[i].setPluginData('penHash', String(kids[i].penHash)) } catch (e) {}
+      }
+    } else {
+      var x = old.x, y = old.y
+      await patchFrame(old, root, old.parent, false, ctx)
+      old.x = x
+      old.y = y
+    }
+    try { old.setPluginData('pk', subtreeKey(root)) } catch (e) {}
+    return old
+  }
+  function canPatch(old, root) {
+    if (!keyOf(old)) return false
+    if (old.type === 'SECTION') return root.type === 'frame'
+    return old.type === 'FRAME' && root.type === 'frame'
   }
 
   function collectFonts(nodes, out) {
@@ -1251,8 +1374,14 @@ var PenBuilder = (function () {
       var made
       var before = {}
       for (var bc = 0; bc < container.children.length; bc++) before[container.children[bc].id] = true
+      var patched = false
       try {
-        made = await buildRoot(root, container, ctx, asSection)
+        if (old && opts.mode === 'update' && opts.patch === true && opts.inPlace !== false && canPatch(old, root)) {
+          made = await patchRoot(old, root, ctx)
+          patched = true
+        } else {
+          made = await buildRoot(root, container, ctx, asSection)
+        }
       } catch (e) {
         if (e && e.penAbort) {
           // Tenggat lewat di tengah root ini: buang yang setengah jadi supaya file tidak berisi section tanggung.
@@ -1270,7 +1399,9 @@ var PenBuilder = (function () {
       var inPlace = false
       if (old) {
         var replacedId = old.id
-        if (opts.inPlace !== false && canAdopt(old, made)) {
+        if (patched) {
+          inPlace = true
+        } else if (opts.inPlace !== false && canAdopt(old, made)) {
           // Ganti isi di tempat: node lama (dan layar di dalam section) tetap dipakai, jadi id dan tautan Figma ke
           // section atau layar itu tidak berubah. Hasil bangun baru hanya jadi sumber isi, lalu dibuang.
           adopt(old, made)
@@ -1298,6 +1429,7 @@ var PenBuilder = (function () {
       markSource(made, root.id, opts.sourceFile)
       stampFingerprint(made)
       try { made.setPluginData('penHash', root.penHash ? String(root.penHash) : '') } catch (e) {}
+      try { made.setPluginData('pk', subtreeKey(root)) } catch (e) {}
       // Layar di dalam section diganti: sidik isi section induknya ikut diperbarui, supaya tidak terbaca diubah orang.
       if (old) {
         for (var up = made.parent; up && up.type !== 'PAGE' && up.type !== 'DOCUMENT'; up = up.parent) {
@@ -1307,12 +1439,14 @@ var PenBuilder = (function () {
         }
       }
       var entry = { id: made.id, name: made.name, type: made.type, width: made.width, height: made.height }
-      if (old) { entry.replaced = replacedId; entry.inPlace = inPlace }
+      if (old) { entry.replaced = replacedId; entry.inPlace = inPlace; if (patched) entry.patched = true }
       created.push(entry)
     }
 
     ctx.timing.build = now() - tBuild
     ctx.timing.clonedLayers = ctx.cloned || 0
+    ctx.timing.reusedLayers = ctx.reused
+    ctx.timing.patchedFrames = ctx.patched
     ctx.timing.cloneRejected = ctx.cloneRejected || 0
     dropTemplates(ctx)
     var missingFonts = Object.keys(ctx.fontBook.missing)
@@ -1329,7 +1463,7 @@ var PenBuilder = (function () {
     if (copies.length) ctx.warn(copies.length + ' salinan buatan orang dibiarkan: ' + copies.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
     if (edited.length) ctx.warn(edited.length + ' hasil impor tidak ditimpa karena isinya sudah diubah di Figma: ' + edited.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', ') + '. Pakai overwriteEdited kalau memang mau ditimpa.')
     if (notFound.length) ctx.warn(notFound.length + ' node pen dilewati karena belum ada pasangannya di Figma (onlyExisting): ' + notFound.map(function (x) { return x.name + ' (' + x.source + ')' }).join(', '))
-    return { timing: ctx.timing, created: created, notFound: notFound, aborted: aborted, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+    return { timing: ctx.timing, created: created, notFound: notFound, aborted: aborted, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, reusedNodes: ctx.reused, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
   }
 
   // Geseran supaya susunan pen (posisi items) berada di kanan node lain, rata atas.

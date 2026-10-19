@@ -154,3 +154,49 @@ test('builder: stroke path ber-viewBox dipasang ke garis, bukan ke frame pembung
   assert.equal(wrap.children[0].strokeWeight, 2)
   root.remove()
 })
+
+test('builder: update hanya membangun ulang bagian yang berubah, id lain tetap', async () => {
+  const card = (id, title) => ({ id, type: 'frame', name: 'Card ' + id, layout: 'vertical', gap: 8, width: 300, height: 'fit_content', children: [
+    { id: id + 't', type: 'text', name: 'Title', content: title, fontFamily: 'Inter', fontSize: 16 },
+    { id: id + 'r', type: 'rectangle', name: 'Bar', width: 'fill_container', height: 4, fill: '#000000' },
+  ] })
+  const tree = (quote) => ({ roots: [{ id: 'SEC1', type: 'frame', name: 'Halaman', layout: 'none', width: 2000, height: 1000, children: [
+    { id: 'SC1', type: 'frame', name: 'Desktop', x: 0, y: 0, layout: 'vertical', width: 1200, height: 'fit_content', children: [card('A', 'Header'), card('B', quote)] },
+    { id: 'SC2', type: 'frame', name: 'Mobile', x: 1300, y: 0, layout: 'vertical', width: 390, height: 'fit_content', children: [card('C', 'Header'), card('D', 'Footer')] },
+  ] }], icons: {}, images: {} })
+  const r1 = await ctx.PB.build(tree('Testimoni lama'), { sourceFile: 'patch.pen', mode: 'new' })
+  const sec = page.children.find((c) => c.id === r1.created[0].id)
+  const ids = (n) => [n.id, ...n.findAll().map((x) => x.id)]
+  const before = ids(sec)
+  const desktop = sec.children[0], mobile = sec.children[1]
+  const cardA = desktop.children[0], cardB = desktop.children[1], quoteText = cardB.children[0]
+  const mobileIds = ids(mobile)
+
+  const r2 = await ctx.PB.build(tree('Testimoni baru'), { sourceFile: 'patch.pen', mode: 'update', patch: true })
+  assert.equal(r2.created[0].id, sec.id, 'section tetap')
+  assert.equal(r2.created[0].patched, true)
+  assert.deepEqual(ids(mobile), mobileIds, 'layar yang tidak berubah tidak disentuh')
+  assert.equal(sec.children[0], desktop, 'layar yang berubah diperbarui di tempat')
+  assert.equal(desktop.children[0], cardA, 'kartu yang sama dipakai ulang')
+  assert.equal(desktop.children[1], cardB, 'kartu yang berubah tetap node yang sama')
+  assert.notEqual(cardB.children[0], quoteText, 'hanya teksnya yang dibangun ulang')
+  assert.equal(cardB.children[0].characters, 'Testimoni baru')
+  assert.equal(r2.nodes, 1, 'satu layer dibangun')
+  assert.ok(r2.reusedNodes >= 9)
+  assert.equal(ids(sec).length, before.length)
+
+  // Anak dihapus dan ditambah: yang hilang dibuang, yang baru dibangun, urutan mengikuti pen.
+  const t3 = tree('Testimoni baru')
+  const sc1 = t3.roots[0].children[0]
+  sc1.children = [card('E', 'Baru'), sc1.children[0]]
+  await ctx.PB.build(t3, { sourceFile: 'patch.pen', mode: 'update', patch: true })
+  assert.deepEqual(desktop.children.map((c) => c.name), ['Card E', 'Card A'])
+  assert.equal(desktop.children[1], cardA)
+  assert.equal(cardB.removed, true)
+
+  // Tanpa patch: dibangun ulang seperti dulu, id section tetap.
+  const r4 = await ctx.PB.build(t3, { sourceFile: 'patch.pen', mode: 'update' })
+  assert.equal(r4.created[0].id, sec.id)
+  assert.ok(!r4.created[0].patched)
+  sec.remove()
+})
