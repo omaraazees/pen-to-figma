@@ -111,3 +111,19 @@ test('peringatan versi baru, tipe dan properti yang belum dikenal', async () => 
   const ok = await normalize(fixture, ['ROOT1'])
   assert.ok(!ok.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru')), ok.warnings.join('\n'))
 })
+
+test('shader fill dan effect dengan uniform pencil:object tidak memicu peringatan', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'p2f-'))
+  const file = path.join(dir, 's.pen')
+  await fs.writeFile(file, JSON.stringify({
+    version: '2.21',
+    children: [{
+      id: 'A', type: 'frame', width: 100, height: 100,
+      fill: { type: 'shader', url: './a.glsl', uniforms: { tex: 'pencil:background', k: 0.5 } },
+      effect: { type: 'shader', url: './b.glsl', uniforms: { content: 'pencil:object' } },
+    }],
+  }))
+  const r = await normalize(file, ['A'])
+  assert.equal(r.roots[0].id, 'A')
+  assert.ok(!r.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru')), r.warnings.join('\n'))
+})
