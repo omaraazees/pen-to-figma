@@ -147,7 +147,9 @@ async function contentHash(node, imageStats) {
 }
 async function imageStatsOf(norm) {
   const out = []
-  for (const url of norm.images ?? []) {
+  // Diurutkan menurut path: urutan gambar di hasil normalisasi bergantung pada root lain yang ikut dinormalisasi,
+  // dan sidik isi tidak boleh ikut berubah karenanya.
+  for (const url of [...(norm.images ?? [])].sort()) {
     try { const st = await fs.stat(url); out.push([url, `${st.size}:${st.mtimeMs}`]) } catch { /* bukan berkas lokal */ }
   }
   return out
@@ -211,7 +213,7 @@ async function imageKeysOf(urls) {
 // Sync bertahap mengenali bagian yang tidak berubah dari isinya. Gambar lokal dirujuk lewat path, jadi node yang
 // memakai gambar diberi revisi berkasnya (path, ukuran, waktu ubah) supaya gambar yang diganti di tempat ikut terbaca.
 function markImageRevisions(roots, imageKeys) {
-  const urls = Object.keys(imageKeys)
+  const urls = Object.keys(imageKeys).sort()
   if (!urls.length) return
   const walk = (n) => {
     const { children, ...own } = n

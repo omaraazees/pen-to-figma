@@ -218,6 +218,7 @@ test('builder: impor lama tanpa sidik per layer diberi sidik tanpa dibangun ulan
   // Tiru impor dari versi sebelum sidik per layer: semua sidik dibuang.
   for (const n of [scr, ...scr.findAll()]) n._pd.pk = ''
   const header = scr.children[0], logo = header.children[0]
+  scr.name = 'Nama dari Figma'
   const st = await ctx.PB.stampKeys([{ id: scr.id, root: tree('Lama').roots[0] }])
   assert.equal(st.stamped[0].complete, true)
   assert.equal(st.stamped[0].layers, 5)
@@ -227,6 +228,7 @@ test('builder: impor lama tanpa sidik per layer diberi sidik tanpa dibangun ulan
   assert.equal(scr.children[0], header)
   assert.equal(header.children[0], logo)
   assert.equal(scr.children[1].children[0].characters, 'Baru')
+  assert.equal(scr.name, 'Nama dari Figma', 'nama root dari Figma dipertahankan')
   // Isi yang tidak cocok (layer tambahan di Figma) tidak diberi sidik di frame itu.
   scr.children[1].appendChild(figma.createRectangle())
   const st2 = await ctx.PB.stampKeys([{ id: scr.id, root: tree('Baru').roots[0] }])

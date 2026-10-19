@@ -1072,10 +1072,12 @@ var PenBuilder = (function () {
         if (kids[i].penHash) try { out[i].setPluginData('penHash', String(kids[i].penHash)) } catch (e) {}
       }
     } else {
-      var x = old.x, y = old.y
+      // Posisi dan nama root diatur di Figma (sama seperti ganti di tempat): keduanya tidak ditimpa, kecuali keepName false.
+      var x = old.x, y = old.y, name = old.name
       await patchFrame(old, root, old.parent, false, ctx)
       old.x = x
       old.y = y
+      if (ctx.opts.keepName !== false) old.name = name
     }
     try { old.setPluginData('pk', subtreeKey(root)) } catch (e) {}
     return old

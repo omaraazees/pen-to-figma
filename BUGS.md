@@ -221,6 +221,31 @@ dikenali sebagai sama, jadi semua teks dan ikonnya dibangun ulang (frame tetap d
 - Yang tetap tidak bisa: layar lama yang isinya sudah berubah sebelum sidiknya dicatat. Layar itu dibangun ulang
   bertahap sekali (frame dipakai ulang, teks dan ikon dibangun), sesudah itu bertahap penuh.
 
+## 14. Sync bertahap menimpa nama root yang diganti di Figma
+
+**Terbukti, sudah diperbaiki (19 Okt 2026, dilaporkan sesi lain).** Root `38650:2` yang diganti nama oleh Umar di
+Figma ("Landing page - EnhanceCV Mirror ") kembali ke nama pen sesudah `pen_sync`, dua kali.
+
+- Penyebab: `patchFrame` menyalin nama dari frame hasil bangun (`old.name = made.name`) dan `patchRoot` memakainya
+  untuk root juga. Ganti di tempat dan replace sudah menghormati `keepName`, jalur patch belum.
+- Perbaikan: `patchRoot` mempertahankan posisi dan nama root, kecuali `keepName: false`. Nama layer di dalam layar
+  tetap mengikuti pen.
+- Uji: tes builder "impor lama tanpa sidik per layer..." memeriksa nama root dari Figma tetap. Di Figma: dua kali sync,
+  nama root tetap.
+
+## 15. Creative selalu terbaca berubah di `pen_sync`
+
+**Terbukti, sudah diperbaiki (19 Okt 2026, dilaporkan sesi lain).** `jz4F0` selalu dilaporkan "isi berubah", juga
+dryRun tepat sesudah sync yang membangun 0 layer.
+
+- Penyebab: sidik isi layar menggabungkan revisi gambar menurut urutan `norm.images`. Urutan itu bergantung pada root
+  lain yang ikut dinormalisasi. Sync dua root (`z4H3RT`, `jz4F0`) dan impor satu root menghasilkan urutan berbeda
+  untuk gambar yang dipakai bersama, jadi sidik Creative tidak pernah cocok. Urutan yang sama juga dipakai untuk
+  revisi gambar di sidik per layer.
+- Perbaikan: daftar gambar diurutkan menurut path di `imageStatsOf` dan `markImageRevisions`.
+- Uji di Figma: sync pertama sesudah perbaikan membaca kedua root berubah sekali (sidik lama), membangun 0 layer dan
+  memakai ulang 37.346 dalam 6,6 detik; sync kedua dan dryRun membaca keduanya tidak berubah.
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:

@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = '82a2a92a'
+var PEN_BUILD = '3e8bd463'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -1074,10 +1074,12 @@ var PenBuilder = (function () {
         if (kids[i].penHash) try { out[i].setPluginData('penHash', String(kids[i].penHash)) } catch (e) {}
       }
     } else {
-      var x = old.x, y = old.y
+      // Posisi dan nama root diatur di Figma (sama seperti ganti di tempat): keduanya tidak ditimpa, kecuali keepName false.
+      var x = old.x, y = old.y, name = old.name
       await patchFrame(old, root, old.parent, false, ctx)
       old.x = x
       old.y = y
+      if (ctx.opts.keepName !== false) old.name = name
     }
     try { old.setPluginData('pk', subtreeKey(root)) } catch (e) {}
     return old
