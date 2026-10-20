@@ -218,6 +218,9 @@ dikenali sebagai sama, jadi semua teks dan ikonnya dibangun ulang (frame tetap d
 - Uji di Figma: Creative 11.810 layer diberi sidik dalam 1,9 detik, landing page 25.538 layer dalam 3,3 detik, lalu
   update tanpa perubahan membangun 0 layer di keduanya. Uji builder: "impor lama tanpa sidik per layer diberi sidik".
 - Laporan `pen_sync` kini memuat `reusedLayers`, `patched`, dan `seconds`, supaya impor ulang besar langsung terlihat.
+- Diubah 20 Okt 2026 (ketepatan lebih dulu): pencatatan sidik pada impor lama kini hanya dengan `assumeCurrent: true`,
+  karena impor lama bisa berasal dari versi pembangun yang masih punya bug (misalnya butir 10 dan 16), dan mencatat
+  sidiknya mengunci hasil yang salah.
 - Yang tetap tidak bisa: layar lama yang isinya sudah berubah sebelum sidiknya dicatat. Layar itu dibangun ulang
   bertahap sekali (frame dipakai ulang, teks dan ikon dibangun), sesudah itu bertahap penuh.
 

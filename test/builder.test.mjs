@@ -123,7 +123,7 @@ test('builder: impor baru, update, salinan, suntingan, kembaran, rapikan', async
     { id: id + 'c', type: 'rectangle', width: 10, height: 10, x: 150, y: 10 },
   ] })
   const rep = { roots: [{ id: 'REP', type: 'frame', name: 'Ulang', layout: 'vertical', width: 400, children: [card('k1'), card('k2'), card('k3', 30)] }], icons: {}, images: {} }
-  const rr = await ctx.PB.build(rep, { sourceFile: 'demo.pen', mode: 'new', cacheSession: 's1' })
+  const rr = await ctx.PB.build(rep, { sourceFile: 'demo.pen', mode: 'new', cacheSession: 's1', cloneRepeats: true })
   assert.equal(rr.nodes, rr.penNodes)
   // k2 sama persis dengan k1 (disalin); k3 punya posisi anak berbeda, jadi harus dibangun sendiri
   assert.equal(rr.timing.clonedLayers, 4)

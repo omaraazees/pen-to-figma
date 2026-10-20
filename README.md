@@ -100,9 +100,23 @@ Kalau susunan section diatur di Figma dan tautan ke layar harus tetap hidup, kir
 - Impor satu bagian di dalam layar: `pen_import` mode `update` dengan id node mana pun (misalnya satu blok review).
   Plugin mencarinya lewat jalur dari root hasil impor dan hanya mengganti bagian itu, id-nya tetap.
 
+## Ketepatan lebih dulu, lalu kecepatan
+
+Sejak 20 Okt 2026 plugin mengutamakan ketepatan: trik yang lebih cepat tapi bisa menghasilkan layer yang salah mati
+secara bawaan.
+
+- Salin bagian berulang (`cloneRepeats`) mati; nyalakan dengan `cloneRepeats: true` hanya untuk impor besar yang
+  hasilnya akan dicek.
+- Sidik per layer memuat revisi pembangun (`OUTPUT_REV` di `plugin/builder.js`). Perbaikan yang mengubah hasil
+  menaikkan revisi itu, jadi bagian yang dibangun versi lama tidak dipakai ulang oleh update bertahap.
+- Impor lama tanpa sidik per layer tidak diberi sidik otomatis oleh `pen_sync` (bisa berasal dari versi dengan bug);
+  hanya dengan `assumeCurrent: true`.
+- Update bertahap tetap aktif: bagian yang sidiknya sama persis dengan pen pada revisi pembangun yang sama memang
+  identik.
+
 ## Kecepatan
 
-- Bagian yang identik dan berulang (sidebar, header, kartu) dibangun sekali per impor lalu disalin (`clone`). Kunci
+- Dengan `cloneRepeats: true`, bagian yang identik dan berulang (sidebar, header, kartu) dibangun sekali per impor lalu disalin (`clone`). Kunci
   "identik" memuat semua properti, isi teks, dan posisi anak; hanya posisi akar bagian itu yang boleh beda.
 - Tiap salinan dicek sesudah ditempatkan: ukurannya harus sama dengan templat saat templat dibangun. Kalau beda
   (misalnya bagian selebar kolom yang disalin dari layar desktop ke tablet), salinan dibuang dan bagian itu dibangun

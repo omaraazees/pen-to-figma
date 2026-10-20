@@ -22,6 +22,16 @@ dan link ke section atau layar bisa putus.
 - Laporan sync memuat `figmaNodesCreated` dan `reusedLayers`. Kalau yang dibangun jauh lebih banyak dari yang diubah
   Umar, sebutkan itu dan cari penyebabnya; jangan melaporkan push sebagai berhasil tanpa angka ini.
 
+## Ketepatan lebih dulu
+
+Umar (20 Okt 2026): ketepatan 100 persen lebih penting daripada kecepatan.
+
+- Jangan menyalakan `cloneRepeats` atau `assumeCurrent` tanpa alasan dan tanpa bilang ke Umar.
+- Perbaikan di `plugin/builder.js` yang mengubah layer hasil impor wajib menaikkan `OUTPUT_REV` dan menulis alasannya
+  di komentar di atasnya.
+- Sesudah push, bandingkan hasil di Figma dengan pen untuk layar yang berubah (ekspor PNG lewat `pen_figma_check`
+  dan ekspor pen), bukan hanya angka layer.
+
 ## Sebelum push
 
 - Plugin membaca file `.pen` di disk. Kalau Umar baru mengubah sesuatu, cek waktu simpan file (`stat`) atau isi node

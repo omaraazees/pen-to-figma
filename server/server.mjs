@@ -412,7 +412,7 @@ server.registerTool(
       fontMap: z.record(z.string()).optional().describe('Ganti keluarga font saat impor, misalnya {"Inter Tight": "Inter"}. Untuk font yang tidak ada di Figma (lihat fontsNotInFigma atau pen_fonts). Bobot dan ukuran tetap'),
       dryRun: z.boolean().optional().describe('Mode update: hanya laporkan node Figma mana yang akan diganti untuk tiap node pen (plan), tanpa mengubah file'),
       onlyExisting: z.boolean().optional().describe('Mode update: hanya ganti node yang sudah ada di Figma; node pen tanpa pasangan dilewati (notFound), tidak diimpor baru. Cocok untuk push per layar ke frame yang sudah diatur di Figma'),
-      cloneRepeats: z.boolean().optional().describe('Bagian identik yang berulang (sidebar, header, kartu) cukup dibangun sekali lalu disalin. Default true; false membangun semuanya satu per satu'),
+      cloneRepeats: z.boolean().optional().describe('Bagian identik yang berulang (sidebar, header, kartu) dibangun sekali lalu disalin: lebih cepat untuk impor besar, tapi ketepatan tidak dijamin di semua kasus. Default false (semua dibangun satu per satu)'),
       inPlace: z.boolean().optional().describe('Mode replace dan update: ganti isi di dalam section atau frame lama supaya id node dan tautan Figma ke section serta layar di dalamnya tidak berubah. Default true; false membuat node baru (id berubah)'),
       patch: z.boolean().optional().describe('Mode update: hanya bagian yang berubah yang dibangun ulang; bagian lain dipakai apa adanya dengan id tetap. Default true; berlaku untuk hasil impor yang sudah punya sidik per layer. false membangun ulang seluruh root'),
       focus: z.boolean().optional().describe('Geser layar Figma ke hasil impor. Default otomatis: hanya kalau hasilnya sampai 3000 layer. Pakai false untuk impor beruntun'),
@@ -440,7 +440,7 @@ server.registerTool(
       'Jalankan dryRun dulu kalau ingin melaporkan daftar perubahannya sebelum push. Pastikan pengguna sudah menyimpan file di pen.dev: yang dibaca adalah file di disk.',
       'Layar yang belum ada di Figma, kembar, atau sudah diubah orang di Figma tidak disentuh dan dilaporkan.',
       'Frame dari impor sebelum fitur ini belum punya sidik: dianggap berubah, kecuali assumeCurrent=true (sidik dicatat tanpa impor, artinya Figma dianggap sudah sesuai pen).',
-      'Layar yang tidak berubah tapi diimpor sebelum ada sidik per layer otomatis diberi sidik per layer tanpa dibangun ulang (keyed), supaya perubahan berikutnya bertahap.',
+      'Dengan assumeCurrent=true, layar yang tidak berubah tapi diimpor sebelum ada sidik per layer diberi sidik per layer tanpa dibangun ulang (keyed). Tanpa itu (bawaan, mengutamakan ketepatan), layar seperti itu dibangun ulang dengan pembangun sekarang saat isinya berubah.',
       'Perubahan di luar layar (judul atau caption section) tidak ikut; untuk itu pakai pen_import mode update pada root.',
     ].join(' '),
     inputSchema: {
@@ -486,9 +486,11 @@ server.registerTool(
         const t = targets[0]
         if (t.penHash === sc.hash) {
           out.unchanged++
-          // Isi masih sama dengan pen tapi belum punya sidik per layer (impor lama): catat sidiknya sekarang, supaya
-          // perubahan berikutnya di layar ini diperbarui bertahap, bukan dibangun ulang.
-          if (!t.keyed && !t.edited) toKey.push({ id: t.id, root: sc.root ? screenNode(sc) : rootOf(sc.id) })
+          // Isi masih sama dengan pen tapi belum punya sidik per layer (impor lama). Hanya dengan assumeCurrent sidiknya
+          // dicatat tanpa membangun ulang: impor lama bisa berasal dari versi pembangun yang masih punya bug, dan
+          // mencatat sidiknya akan mengunci hasil yang salah. Tanpa assumeCurrent, layar ini dibangun ulang dengan
+          // pembangun sekarang begitu isinya berubah.
+          if (args.assumeCurrent && !t.keyed && !t.edited) toKey.push({ id: t.id, root: sc.root ? screenNode(sc) : rootOf(sc.id) })
           continue
         }
         if (t.edited && !args.overwriteEdited) { out.editedSkipped.push({ id: sc.id, name: sc.name, figma: t.id }); continue }

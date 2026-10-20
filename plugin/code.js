@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = '5654b444'
+var PEN_BUILD = '557674c6'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -390,9 +390,13 @@ var PenBuilder = (function () {
   }
   // Kunci isi subpohon: properti node sendiri tanpa id dan posisinya sendiri, ditambah tiap anak berupa kunci anak
   // itu beserta posisi anak di dalam node ini. Posisi akar tidak ikut, karena itu diatur oleh tempat salinan.
+  // Revisi hasil pembangun. Naikkan setiap kali perbaikan mengubah layer yang dihasilkan (bentuk, warna, posisi),
+  // supaya bagian yang dibangun versi lama tidak dipakai ulang sebagai "sama" oleh update bertahap.
+  // 2: ikon garis ber-viewBox (butir 10), gradien angular (butir 16).
+  var OUTPUT_REV = 2
   function subtreeKey(pn) {
     if (pn.__k) return pn.__k
-    var own = {}
+    var own = { _rev: OUTPUT_REV }
     for (var k in pn) if (k !== 'children' && k !== 'id' && k !== 'x' && k !== 'y' && k !== 'penHash' && k.charAt(0) !== '_') own[k] = pn[k]
     var kids = pn.children || []
     var parts = [JSON.stringify(own)]
@@ -463,7 +467,7 @@ var PenBuilder = (function () {
     var before = ctx.made, out = null
     try {
       var ckey = null
-      if (ctx.opts.cloneRepeats !== false && cloneable(pn)) {
+      if (ctx.opts.cloneRepeats === true && cloneable(pn)) {
         var key = subtreeKey(pn)
         if ((pn.__n || 1) >= CLONE_MIN) {
           ckey = key + '|' + (parentAuto ? 1 : 0) + (pn.layoutPosition === 'absolute' ? 1 : 0)
