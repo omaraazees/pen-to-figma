@@ -155,6 +155,22 @@ test('builder: stroke path ber-viewBox dipasang ke garis, bukan ke frame pembung
   root.remove()
 })
 
+test('builder: gradien angular mulai dari atas seperti di pen, bukan dari kanan', async () => {
+  const pl = { roots: [{ id: 'ANG1', type: 'frame', name: 'Foto', layout: 'none', width: 80, height: 80, children: [
+    { id: 'ANG1e', type: 'ellipse', name: 'Pita', width: 80, height: 80, fill: { type: 'gradient', gradientType: 'angular', rotation: 0,
+      colors: [{ color: '#4C7A3600', position: 0 }, { color: '#4C7A36FF', position: 0.5 }, { color: '#4C7A3600', position: 1 }] } },
+  ] }], icons: {}, images: {} }
+  const r = await ctx.PB.build(pl, { sourceFile: 'demo.pen', mode: 'new' })
+  const root = page.children.find((c) => c.id === r.created[0].id)
+  const fill = root.children[0].fills[0]
+  assert.equal(fill.type, 'GRADIENT_ANGULAR')
+  // Titik atas node (0.5, 0) harus jatuh di arah +x dari pusat ruang gradien (posisi 0 di Figma).
+  const T = fill.gradientTransform
+  const gx = T[0][0] * 0.5 + T[0][1] * 0 + T[0][2], gy = T[1][0] * 0.5 + T[1][1] * 0 + T[1][2]
+  assert.ok(Math.abs(gx - 1) < 1e-9 && Math.abs(gy - 0.5) < 1e-9, 'atas node = awal gradien: ' + JSON.stringify(T))
+  root.remove()
+})
+
 test('builder: update hanya membangun ulang bagian yang berubah, id lain tetap', async () => {
   const card = (id, title) => ({ id, type: 'frame', name: 'Card ' + id, layout: 'vertical', gap: 8, width: 300, height: 'fit_content', children: [
     { id: id + 't', type: 'text', name: 'Title', content: title, fontFamily: 'Inter', fontSize: 16 },

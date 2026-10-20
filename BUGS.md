@@ -246,6 +246,26 @@ dryRun tepat sesudah sync yang membangun 0 layer.
 - Uji di Figma: sync pertama sesudah perbaikan membaca kedua root berubah sekali (sidik lama), membangun 0 layer dan
   memakai ulang 37.346 dalam 6,6 detik; sync kedua dan dryRun membaca keduanya tidak berubah.
 
+## 16. Gradien angular mulai dari kanan, bukan dari atas (pita #OpenToWork bergeser)
+
+**Terbukti, sudah diperbaiki (20 Okt 2026, build `5654b444`).** Ditemukan di file Resumedone A/B test, page LinkedIn
+Parser: pita hijau #OpenToWork di foto kartu LinkedIn (Mirror 1920/1440/920, Creative semua lebar) muncul di kiri atas
+foto, padahal di pen ada di kiri bawah, di belakang tulisan #OPENTOWORK.
+
+- Penyebab: `gradientPaint` membangun transform yang sama untuk radial dan angular. Angular di pen (seperti
+  `conic-gradient` CSS) mulai dari atas dan berputar searah jarum jam; `GRADIENT_ANGULAR` di Figma mulai dari kanan.
+  Tanpa koreksi, semua stop bergeser 90° searah jarum jam.
+- Perbaikan: untuk angular, transform dikalikan rotasi 90° di ruang gradien (`[[0,-1,1],[1,0,0]]`), jadi titik atas
+  node jatuh di posisi 0 gradien. Radial dan linear tidak berubah.
+- Uji: `test/builder.test.mjs` "gradien angular mulai dari atas seperti di pen, bukan dari kanan". Dicek juga di
+  Figma: render 8 pita sama dengan pen.
+- Catatan: 8 pita di file itu dibetulkan langsung di Figma dengan transform yang sama karena plugin yang sedang terbuka
+  masih build lama. Impor berikutnya dengan build baru menghasilkan transform yang sama.
+- Hasil pemeriksaan piksel pen lawan Figma di 10 layar landing (diburamkan supaya beda anti-aliasing teks tidak ikut):
+  tidak ada selisih lain dari plugin. Sisa beda: ekspor PNG pen sendiri masih menaruh badge Valid di kiri (Figma benar,
+  lihat butir 11), bayangan tipis di tepi kiri galeri 1440 hanya ada di render pen, dan satu kutipan di Creative 390
+  memecah baris di tempat berbeda karena metrik font.
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:

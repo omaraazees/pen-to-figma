@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = '3e8bd463'
+var PEN_BUILD = '5654b444'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -140,9 +140,13 @@ var PenBuilder = (function () {
     })
     if (stops.length === 0) stops = [{ position: 0, color: { r: 0, g: 0, b: 0, a: 1 } }, { position: 1, color: { r: 1, g: 1, b: 1, a: 1 } }]
     if (stops.length === 1) stops.push({ position: 1, color: stops[0].color })
+    var T = inv(M)
+    // Angular di pen (seperti conic-gradient CSS) mulai dari atas; di Figma mulai dari kanan. Putar 90° di ruang
+    // gradien supaya posisi 0 jatuh di atas. Tanpa ini pita #OpenToWork pindah dari kiri bawah ke kiri atas.
+    if (type === 'angular') T = mul([[0, -1, 1], [1, 0, 0]], T)
     return {
       type: type === 'radial' ? 'GRADIENT_RADIAL' : type === 'angular' ? 'GRADIENT_ANGULAR' : 'GRADIENT_LINEAR',
-      gradientTransform: inv(M),
+      gradientTransform: T,
       gradientStops: stops,
     }
   }
