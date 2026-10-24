@@ -269,6 +269,71 @@ foto, padahal di pen ada di kiri bawah, di belakang tulisan #OPENTOWORK.
   lihat butir 11), bayangan tipis di tepi kiri galeri 1440 hanya ada di render pen, dan satu kutipan di Creative 390
   memecah baris di tempat berbeda karena metrik font.
 
+## 17. Ganti warna saja di dalam hasil impor tidak terbaca sebagai suntingan
+
+**Dugaan dari kode, diperbaiki 24 Okt 2026 (build `ae8e5fd6`), teruji lewat simulasi, belum di Figma.** Sidik isi
+(`contentPrint`) hanya mencatat jumlah layer, jumlah karakter, serta posisi dan ukuran. Orang yang mengganti warna
+tanpa menggeser apa pun tidak terdeteksi, jadi `update` menimpa warnanya.
+
+- Perbaikan: sidik diberi bagian keempat, tampilan tiap layer (isian dan garis termasuk gradien dan gambar, efek,
+  opasitas, tampil atau sembunyi; teks berwarna per rentang dibaca per rentang), digabung dengan posisi layernya
+  supaya dua layer yang bertukar warna tetap terbaca.
+- Sidik lama tiga bagian dibandingkan pada tiga bagian itu saja, jadi hasil impor lama tidak mendadak terbaca
+  berubah. `stamp` (sync) meningkatkan sidik lama ke versi baru kalau belum terbaca diubah.
+- Tidak mengubah layer hasil impor, hanya plugin data, jadi `OUTPUT_REV` tetap.
+- Catatan: warna yang terikat variabel ikut terbaca berubah kalau nilai variabelnya diganti.
+
+## 18. Ikon Material Symbols 14 persen lebih besar, ikon lucide versi lama
+
+**Terbukti lewat uji piksel, diperbaiki 24 Okt 2026, teruji di Figma.** Ditemukan oleh probe P16 (4,22 persen beda).
+
+- Pen.dev menggambar ikon dari font (dibaca dari aplikasinya): lucide-static 0.563.0, Material Symbols font variabel.
+  Plugin memakai SVG lucide 0.460.0 (bentuk hati lama) dan SVG Material bobot 400 opsz 48.
+- Diukur di 6 pustaka x 8 ukuran (16 sampai 96 px): tanpa `weight`, pen memakai Material bobot 200 pada opsz 24
+  (lebar home 560/960, search 655/960, sama persis dengan SVG resmi wght200). Bobot eksplisit 100 sampai 700
+  dipetakan apa adanya. Lucide dan feather 1:1 dengan SVG.
+- Perbaikan (`server/lib/assets.mjs`): lucide 0.563.0; Material dari SVG resmi Google per varian
+  (`.../materialsymbols<gaya>/<nama>/<wghtNNN|default><fill1>/24px.svg`) dengan bobot bawaan 200, paket npm jadi
+  cadangan. Kunci ikon memuat versi sumber (`ICON_SOURCE`), jadi ikon lucide dan Material yang sudah diimpor
+  terbaca berubah dan dibangun ulang sekali saat update atau sync berikutnya; pustaka lain tidak tersentuh.
+- Hasil: 48 ikon uji, Material dan lucide selisih di bawah 0,5 persen di semua ukuran (sebelumnya sampai 9 persen).
+  Update di file uji membangun ulang tepat 32 ikon yang sumbernya berubah dan memakai ulang 16 sisanya.
+- Sisa kecil: phosphor (pen memakai font 1.4.2, plugin SVG 2.1.1) dan feather sedikit bergeser, di bawah 0,2 px
+  pada ikon 24 px.
+
+## 19. Teks tanpa lineHeight bergeser 1 px di ukuran tertentu
+
+**Terbukti lewat uji piksel, diperbaiki 24 Okt 2026 (build `c938416b`), teruji di Figma.** Probe P11 dan P20.
+Diukur dengan 37 teks Inter (10 sampai 36 px, plus bold dan italic) di pen.dev dan Figma, skala 4:
+
+- Kotak teks sama di keduanya: tinggi = bulatkan((ascent + descent) x ukuran), posisi dan lebar sama.
+- Letak baseline di dalam kotak beda aturan:
+  - pen.dev: baseline = bulatkan(ascent x ukuran) dari atas kotak.
+  - Figma: baseline = bulatkan(ascent x ukuran + (tinggi kotak - tinggi baris asli) / 2).
+- Untuk Inter hasilnya beda tepat 1 px di 15 dan 16 px (Figma lebih tinggi) serta 17, 18, dan 22 px (Figma lebih
+  rendah). Bold dan italic mengikuti pola yang sama.
+- Perbaikan (pilihan Umar: kunci kotak teks):
+  - Server (`server/lib/metrics.mjs`) mengambil ascent dan descent dari berkas font Google Fonts (tabel hhea,
+    disimpan di `~/.cache/pen-to-figma/font-metrics.json`) dan memberi node teks satu baris tanpa lineHeight nilai
+    `baselineShift` kalau gesernya bukan nol. Rumus di atas memprediksi kelima ukuran Inter dengan tepat.
+  - Pembangun: kotak dikunci seukuran hasil ukur otomatis (textAutoResize NONE), tinggi baris = tinggi kotak +
+    2 x geser, rata atas. Kotak tetap, huruf pindah tepat 1 px.
+  - `baselineShift` ikut sidik, jadi update hanya membangun ulang teks yang bergeser. `OUTPUT_REV` sengaja tidak
+    dinaikkan (alasan di komentar di atasnya).
+- Hasil: 37 teks uji selisih posisi di bawah 0,07 px (sebelumnya 1 px), update membangun ulang tepat 9 teks dan
+  memakai ulang 28, id tetap. Probe: P20 dari 1,02 ke 0,46 persen (lulus), P09 dari 0,57 ke 0,19 persen.
+- Akibat: teks yang dikoreksi tidak melebar sendiri saat diedit di Figma (lebarnya tetap).
+- Belum dicakup: teks banyak baris (ada baris baru atau terbungkus), teks dengan lineHeight eksplisit (P12 sudah
+  sama), dan font yang tidak ada di Google Fonts (tanpa metrik, dibangun tanpa koreksi).
+- Sisa di P11 bukan posisi: Inter Italic di pen sedikit lebih lebar dari di Figma (versi font beda).
+
+Catatan dari putaran yang sama:
+- `underline` dan `strikethrough` tidak didukung pen.dev versi ini: dibuang saat membaca berkas dan saat disetel
+  lewat API-nya. Berkas pen asli tidak memuatnya, jadi plugin tidak perlu diubah.
+- Teks: selain geser di atas, beda yang tersisa hanya rasterisasi huruf (sekitar 4 persen piksel tepi huruf).
+- Letter spacing: pen menghitung jarak sesudah huruf terakhir ke lebar kotak (SPASI HURUF 101 px, Figma 99 px).
+  Belum terlihat dampaknya karena teks itu tidak di dalam auto layout yang memeluk isi.
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:
@@ -299,7 +364,6 @@ Yang diperbaiki di putaran ini:
 
 ## Risiko yang masih ada
 
-- Perubahan warna saja di dalam hasil impor tidak terbaca sebagai suntingan.
 - Bobot font hanya dicek untuk keluarga yang tercantum di `spec/figma-font-styles.json`.
 - Beku di butir 1 belum direproduksi. Impor 8.143 node dan `arrange` sesudahnya berjalan lancar di file uji, tapi
   urutan aslinya (35.000 node lalu penghapusan section besar dari alat lain) tidak diulang.

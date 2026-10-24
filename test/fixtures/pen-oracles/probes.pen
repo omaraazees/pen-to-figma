@@ -1,0 +1,1079 @@
+{
+  "version": "2.21",
+  "themes": {
+    "mode": [
+      "light",
+      "dark"
+    ]
+  },
+  "variables": {
+    "surface": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#F8FAFC",
+          "theme": {
+            "mode": "light"
+          }
+        },
+        {
+          "value": "#0F172A",
+          "theme": {
+            "mode": "dark"
+          }
+        }
+      ]
+    },
+    "ink": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "mode": "light"
+          }
+        },
+        {
+          "value": "#F8FAFC",
+          "theme": {
+            "mode": "dark"
+          }
+        }
+      ]
+    },
+    "accent": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#2563EB",
+          "theme": {
+            "mode": "light"
+          }
+        },
+        {
+          "value": "#F59E0B",
+          "theme": {
+            "mode": "dark"
+          }
+        }
+      ]
+    },
+    "gap": {
+      "type": "number",
+      "value": 10
+    }
+  },
+  "children": [
+    {
+      "id": "P01",
+      "type": "frame",
+      "name": "Probe 01 - Isian dan sudut",
+      "layout": "none",
+      "x": 0,
+      "y": 0,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P01a",
+          "type": "rectangle",
+          "name": "Kotak",
+          "x": 20,
+          "y": 20,
+          "width": 90,
+          "height": 120,
+          "fill": "#2563EB",
+          "cornerRadius": 16
+        },
+        {
+          "id": "P01b",
+          "type": "rectangle",
+          "name": "Sudut beda",
+          "x": 130,
+          "y": 20,
+          "width": 90,
+          "height": 120,
+          "fill": "#F59E0B",
+          "cornerRadius": [
+            0,
+            24,
+            8,
+            40
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P02",
+      "type": "frame",
+      "name": "Probe 02 - Garis dalam tengah luar",
+      "layout": "none",
+      "x": 320,
+      "y": 0,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P02a",
+          "type": "rectangle",
+          "name": "Dalam",
+          "x": 20,
+          "y": 40,
+          "width": 56,
+          "height": 80,
+          "fill": "#E5E7EB",
+          "stroke": "#DC2626",
+          "strokeWidth": 6,
+          "strokeAlignment": "inner"
+        },
+        {
+          "id": "P02b",
+          "type": "rectangle",
+          "name": "Tengah",
+          "x": 92,
+          "y": 40,
+          "width": 56,
+          "height": 80,
+          "fill": "#E5E7EB",
+          "stroke": "#DC2626",
+          "strokeWidth": 6,
+          "strokeAlignment": "center"
+        },
+        {
+          "id": "P02c",
+          "type": "rectangle",
+          "name": "Luar",
+          "x": 164,
+          "y": 40,
+          "width": 56,
+          "height": 80,
+          "fill": "#E5E7EB",
+          "stroke": "#DC2626",
+          "strokeWidth": 6,
+          "strokeAlignment": "outer"
+        }
+      ]
+    },
+    {
+      "id": "P03",
+      "type": "frame",
+      "name": "Probe 03 - Garis per sisi",
+      "layout": "none",
+      "x": 640,
+      "y": 0,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P03a",
+          "type": "frame",
+          "name": "Kartu",
+          "layout": "none",
+          "x": 30,
+          "y": 30,
+          "width": 180,
+          "height": 100,
+          "fill": "#FFFFFF",
+          "stroke": "#7C3AED",
+          "strokeWidth": {
+            "top": 0,
+            "right": 2,
+            "bottom": 8,
+            "left": 2
+          },
+          "cornerRadius": 12
+        }
+      ]
+    },
+    {
+      "id": "P04",
+      "type": "frame",
+      "name": "Probe 04 - Gradien linear",
+      "layout": "none",
+      "x": 960,
+      "y": 0,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P04a",
+          "type": "rectangle",
+          "name": "Linear",
+          "x": 20,
+          "y": 20,
+          "width": 200,
+          "height": 120,
+          "cornerRadius": 8,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "rotation": 45,
+            "colors": [
+              {
+                "color": "#EC4899",
+                "position": 0
+              },
+              {
+                "color": "#6366F1",
+                "position": 0.6
+              },
+              {
+                "color": "#06B6D4",
+                "position": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P05",
+      "type": "frame",
+      "name": "Probe 05 - Gradien radial",
+      "layout": "none",
+      "x": 1280,
+      "y": 0,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P05a",
+          "type": "rectangle",
+          "name": "Radial",
+          "x": 20,
+          "y": 20,
+          "width": 200,
+          "height": 120,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "radial",
+            "center": {
+              "x": 0.3,
+              "y": 0.4
+            },
+            "size": {
+              "width": 1.2,
+              "height": 0.8
+            },
+            "colors": [
+              {
+                "color": "#FDE68A",
+                "position": 0
+              },
+              {
+                "color": "#B45309",
+                "position": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P06",
+      "type": "frame",
+      "name": "Probe 06 - Gradien angular",
+      "layout": "none",
+      "x": 0,
+      "y": 240,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P06a",
+          "type": "ellipse",
+          "name": "Angular",
+          "x": 50,
+          "y": 10,
+          "width": 140,
+          "height": 140,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "angular",
+            "colors": [
+              {
+                "color": "#22C55E",
+                "position": 0
+              },
+              {
+                "color": "#3B82F6",
+                "position": 0.5
+              },
+              {
+                "color": "#22C55E",
+                "position": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P07",
+      "type": "frame",
+      "name": "Probe 07 - Bayangan luar dan dalam",
+      "layout": "none",
+      "x": 320,
+      "y": 240,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P07a",
+          "type": "rectangle",
+          "name": "Luar",
+          "x": 24,
+          "y": 36,
+          "width": 80,
+          "height": 80,
+          "fill": "#FFFFFF",
+          "cornerRadius": 12,
+          "effect": {
+            "type": "shadow",
+            "shadowType": "outer",
+            "offset": {
+              "x": 0,
+              "y": 8
+            },
+            "blur": 16,
+            "color": "#0F172A55"
+          }
+        },
+        {
+          "id": "P07b",
+          "type": "rectangle",
+          "name": "Dalam",
+          "x": 136,
+          "y": 36,
+          "width": 80,
+          "height": 80,
+          "fill": "#E0F2FE",
+          "cornerRadius": 12,
+          "effect": {
+            "type": "shadow",
+            "shadowType": "inner",
+            "offset": {
+              "x": 4,
+              "y": 4
+            },
+            "blur": 8,
+            "color": "#0369A188"
+          }
+        }
+      ]
+    },
+    {
+      "id": "P08",
+      "type": "frame",
+      "name": "Probe 08 - Blur",
+      "layout": "none",
+      "x": 640,
+      "y": 240,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P08a",
+          "type": "ellipse",
+          "name": "Kabur",
+          "x": 30,
+          "y": 30,
+          "width": 100,
+          "height": 100,
+          "fill": "#F43F5E",
+          "effect": {
+            "type": "blur",
+            "radius": 12
+          }
+        },
+        {
+          "id": "P08b",
+          "type": "rectangle",
+          "name": "Tajam",
+          "x": 150,
+          "y": 50,
+          "width": 60,
+          "height": 60,
+          "fill": "#0EA5E9"
+        }
+      ]
+    },
+    {
+      "id": "P09",
+      "type": "frame",
+      "name": "Probe 09 - Auto layout horizontal",
+      "layout": "none",
+      "x": 960,
+      "y": 240,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P09a",
+          "type": "frame",
+          "name": "Baris",
+          "x": 16,
+          "y": 40,
+          "width": 208,
+          "layout": "horizontal",
+          "gap": 12,
+          "padding": [
+            16,
+            12
+          ],
+          "alignItems": "center",
+          "justifyContent": "space_between",
+          "fill": "#F1F5F9",
+          "cornerRadius": 10,
+          "children": [
+            {
+              "id": "P09b",
+              "type": "rectangle",
+              "name": "Ikon",
+              "width": 32,
+              "height": 32,
+              "fill": "#0F766E",
+              "cornerRadius": 16
+            },
+            {
+              "id": "P09c",
+              "type": "text",
+              "name": "Label",
+              "content": "Tombol",
+              "fontFamily": "Inter",
+              "fontSize": 16,
+              "fill": "#111827",
+              "fontWeight": "600"
+            },
+            {
+              "id": "P09d",
+              "type": "rectangle",
+              "name": "Panah",
+              "width": 16,
+              "height": 48,
+              "fill": "#94A3B8"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P10",
+      "type": "frame",
+      "name": "Probe 10 - Auto layout vertikal isi penuh",
+      "layout": "none",
+      "x": 1280,
+      "y": 240,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P10a",
+          "type": "frame",
+          "name": "Kolom",
+          "x": 20,
+          "y": 12,
+          "width": 200,
+          "height": 136,
+          "layout": "vertical",
+          "gap": 8,
+          "padding": 12,
+          "fill": "#FEF3C7",
+          "children": [
+            {
+              "id": "P10b",
+              "type": "rectangle",
+              "name": "Penuh",
+              "width": "fill_container",
+              "height": 24,
+              "fill": "#D97706"
+            },
+            {
+              "id": "P10c",
+              "type": "rectangle",
+              "name": "Sisa tinggi",
+              "width": "fill_container",
+              "height": "fill_container",
+              "fill": "#FBBF24"
+            },
+            {
+              "id": "P10d",
+              "type": "rectangle",
+              "name": "Tetap",
+              "width": 60,
+              "height": 20,
+              "fill": "#92400E"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P11",
+      "type": "frame",
+      "name": "Probe 11 - Teks gaya",
+      "layout": "none",
+      "x": 0,
+      "y": 480,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P11a",
+          "type": "text",
+          "name": "Judul",
+          "x": 16,
+          "y": 12,
+          "content": "Judul Tebal",
+          "fontFamily": "Inter",
+          "fontSize": 24,
+          "fill": "#111827",
+          "fontWeight": "700"
+        },
+        {
+          "id": "P11b",
+          "type": "text",
+          "name": "Spasi huruf",
+          "x": 16,
+          "y": 52,
+          "content": "SPASI HURUF",
+          "fontFamily": "Inter",
+          "fontSize": 12,
+          "fill": "#6B7280",
+          "fontWeight": "500",
+          "letterSpacing": 2
+        },
+        {
+          "id": "P11c",
+          "type": "text",
+          "name": "Miring",
+          "x": 16,
+          "y": 76,
+          "content": "Miring biasa",
+          "fontFamily": "Inter",
+          "fontSize": 16,
+          "fill": "#111827",
+          "fontStyle": "italic"
+        },
+        {
+          "id": "P11d",
+          "type": "text",
+          "name": "Merah",
+          "x": 16,
+          "y": 104,
+          "content": "Teks merah",
+          "fontFamily": "Inter",
+          "fontSize": 16,
+          "fill": "#B91C1C"
+        }
+      ]
+    },
+    {
+      "id": "P12",
+      "type": "frame",
+      "name": "Probe 12 - Teks bungkus dan rata",
+      "layout": "none",
+      "x": 320,
+      "y": 480,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P12a",
+          "type": "text",
+          "name": "Paragraf",
+          "x": 20,
+          "y": 16,
+          "width": 200,
+          "textGrowth": "fixed-width",
+          "textAlign": "center",
+          "lineHeight": 1.5,
+          "content": "Paragraf yang cukup panjang supaya terbungkus jadi beberapa baris rata tengah.",
+          "fontFamily": "Inter",
+          "fontSize": 14,
+          "fill": "#111827"
+        }
+      ]
+    },
+    {
+      "id": "P13",
+      "type": "frame",
+      "name": "Probe 13 - Elips busur cincin poligon",
+      "layout": "none",
+      "x": 640,
+      "y": 480,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P13a",
+          "type": "ellipse",
+          "name": "Cincin",
+          "x": 12,
+          "y": 40,
+          "width": 70,
+          "height": 70,
+          "fill": "#8B5CF6",
+          "innerRadius": 0.6
+        },
+        {
+          "id": "P13b",
+          "type": "ellipse",
+          "name": "Busur",
+          "x": 88,
+          "y": 40,
+          "width": 70,
+          "height": 70,
+          "fill": "#14B8A6",
+          "startAngle": 0,
+          "sweepAngle": 270
+        },
+        {
+          "id": "P13c",
+          "type": "polygon",
+          "name": "Segi enam",
+          "x": 164,
+          "y": 40,
+          "width": 64,
+          "height": 70,
+          "fill": "#F97316",
+          "polygonCount": 6
+        }
+      ]
+    },
+    {
+      "id": "P14",
+      "type": "frame",
+      "name": "Probe 14 - Rotasi dan cermin",
+      "layout": "none",
+      "x": 960,
+      "y": 480,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P14a",
+          "type": "rectangle",
+          "name": "Putar",
+          "x": 60,
+          "y": 60,
+          "width": 80,
+          "height": 40,
+          "fill": "#2563EB",
+          "rotation": 30
+        },
+        {
+          "id": "P14b",
+          "type": "path",
+          "name": "Segitiga cermin",
+          "x": 150,
+          "y": 40,
+          "width": 60,
+          "height": 80,
+          "fill": "#DB2777",
+          "flipX": true,
+          "geometry": "M0 0 L60 40 L0 80 Z"
+        }
+      ]
+    },
+    {
+      "id": "P15",
+      "type": "frame",
+      "name": "Probe 15 - Path garis ikon",
+      "layout": "none",
+      "x": 1280,
+      "y": 480,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P15a",
+          "type": "path",
+          "name": "Centang",
+          "x": 30,
+          "y": 30,
+          "width": 100,
+          "height": 100,
+          "viewBox": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "geometry": "M4 12 L10 18 L20 6",
+          "stroke": "#16A34A",
+          "strokeWidth": 2.5,
+          "strokeLinecap": "round",
+          "strokeLinejoin": "round"
+        },
+        {
+          "id": "P15b",
+          "type": "path",
+          "name": "Bintang evenodd",
+          "x": 140,
+          "y": 30,
+          "width": 80,
+          "height": 80,
+          "fillRule": "evenodd",
+          "fill": "#EAB308",
+          "geometry": "M40 0 L52 28 L80 30 L58 48 L66 80 L40 62 L14 80 L22 48 L0 30 L28 28 Z M40 30 L48 40 L40 50 L32 40 Z"
+        }
+      ]
+    },
+    {
+      "id": "P16",
+      "type": "frame",
+      "name": "Probe 16 - Ikon pustaka",
+      "layout": "none",
+      "x": 0,
+      "y": 720,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P16a",
+          "type": "icon",
+          "name": "Ikon lucide",
+          "x": 40,
+          "y": 40,
+          "width": 80,
+          "height": 80,
+          "library": "lucide",
+          "icon": "heart",
+          "fill": "#E11D48"
+        },
+        {
+          "id": "P16b",
+          "type": "icon",
+          "name": "Ikon material",
+          "x": 140,
+          "y": 50,
+          "width": 60,
+          "height": 60,
+          "library": "Material Symbols Rounded",
+          "icon": "home",
+          "fill": "#1D4ED8"
+        }
+      ]
+    },
+    {
+      "id": "P17",
+      "type": "frame",
+      "name": "Probe 17 - Gambar",
+      "layout": "none",
+      "x": 320,
+      "y": 720,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P17a",
+          "type": "rectangle",
+          "name": "Penuh",
+          "x": 16,
+          "y": 20,
+          "width": 100,
+          "height": 120,
+          "cornerRadius": 12,
+          "fill": {
+            "type": "image",
+            "url": "./photo.png",
+            "mode": "cover"
+          }
+        },
+        {
+          "id": "P17b",
+          "type": "rectangle",
+          "name": "Muat",
+          "x": 124,
+          "y": 20,
+          "width": 100,
+          "height": 120,
+          "fill": [
+            {
+              "type": "color",
+              "color": "#E5E7EB"
+            },
+            {
+              "type": "image",
+              "url": "./photo.png",
+              "mode": "contain",
+              "opacity": 0.8
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P18",
+      "type": "frame",
+      "name": "Probe 18 - Opasitas dan potong",
+      "layout": "none",
+      "x": 640,
+      "y": 720,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P18a",
+          "type": "frame",
+          "name": "Potong",
+          "layout": "none",
+          "x": 20,
+          "y": 20,
+          "width": 120,
+          "height": 120,
+          "clip": true,
+          "fill": "#E0E7FF",
+          "cornerRadius": 60,
+          "children": [
+            {
+              "id": "P18b",
+              "type": "rectangle",
+              "name": "Menjorok",
+              "x": 60,
+              "y": 60,
+              "width": 100,
+              "height": 100,
+              "fill": "#4F46E5"
+            }
+          ]
+        },
+        {
+          "id": "P18c",
+          "type": "frame",
+          "name": "Pudar",
+          "layout": "none",
+          "x": 150,
+          "y": 40,
+          "width": 70,
+          "height": 80,
+          "opacity": 0.4,
+          "fill": "#059669",
+          "children": [
+            {
+              "id": "P18d",
+              "type": "rectangle",
+              "name": "Isi pudar",
+              "x": 10,
+              "y": 10,
+              "width": 50,
+              "height": 30,
+              "fill": "#FFFFFF",
+              "opacity": 0.5
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P19",
+      "type": "frame",
+      "name": "Probe 19 - Komponen dan override",
+      "layout": "none",
+      "x": 960,
+      "y": 720,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P19c",
+          "type": "frame",
+          "name": "Badge",
+          "reusable": true,
+          "x": 16,
+          "y": 20,
+          "layout": "horizontal",
+          "gap": 6,
+          "padding": [
+            6,
+            12
+          ],
+          "cornerRadius": 999,
+          "fill": "#DCFCE7",
+          "alignItems": "center",
+          "children": [
+            {
+              "id": "P19d",
+              "type": "ellipse",
+              "name": "Titik",
+              "width": 8,
+              "height": 8,
+              "fill": "#16A34A"
+            },
+            {
+              "id": "P19e",
+              "type": "text",
+              "name": "Teks",
+              "content": "Aktif",
+              "fontFamily": "Inter",
+              "fontSize": 13,
+              "fill": "#166534",
+              "fontWeight": "600"
+            }
+          ]
+        },
+        {
+          "id": "P19f",
+          "type": "ref",
+          "ref": "P19c",
+          "name": "Badge merah",
+          "x": 16,
+          "y": 70,
+          "fill": "#FEE2E2",
+          "descendants": {
+            "P19d": {
+              "fill": "#DC2626"
+            },
+            "P19e": {
+              "content": "Nonaktif",
+              "fill": "#991B1B"
+            }
+          }
+        },
+        {
+          "id": "P19g",
+          "type": "ref",
+          "ref": "P19c",
+          "name": "Badge ganti isi",
+          "x": 16,
+          "y": 116,
+          "descendants": {
+            "P19d": {
+              "type": "rectangle",
+              "id": "P19h",
+              "name": "Kotak",
+              "width": 10,
+              "height": 10,
+              "fill": "#2563EB"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "P20",
+      "type": "frame",
+      "name": "Probe 20 - Variabel dan tema",
+      "layout": "none",
+      "x": 1280,
+      "y": 720,
+      "width": 240,
+      "height": 160,
+      "fill": "#FFFFFF",
+      "clip": true,
+      "children": [
+        {
+          "id": "P20a",
+          "type": "frame",
+          "name": "Terang",
+          "layout": "vertical",
+          "x": 16,
+          "y": 24,
+          "width": 96,
+          "height": 112,
+          "padding": 12,
+          "gap": "$gap",
+          "fill": "$surface",
+          "cornerRadius": 8,
+          "theme": {
+            "mode": "light"
+          },
+          "children": [
+            {
+              "id": "P20b",
+              "type": "text",
+              "name": "Teks",
+              "content": "Tema",
+              "fontFamily": "Inter",
+              "fontSize": 16,
+              "fill": "$ink"
+            },
+            {
+              "id": "P20c",
+              "type": "rectangle",
+              "name": "Aksen",
+              "width": "fill_container",
+              "height": 24,
+              "fill": "$accent"
+            }
+          ]
+        },
+        {
+          "id": "P20d",
+          "type": "frame",
+          "name": "Gelap",
+          "layout": "vertical",
+          "x": 128,
+          "y": 24,
+          "width": 96,
+          "height": 112,
+          "padding": 12,
+          "gap": "$gap",
+          "fill": "$surface",
+          "cornerRadius": 8,
+          "theme": {
+            "mode": "dark"
+          },
+          "children": [
+            {
+              "id": "P20e",
+              "type": "text",
+              "name": "Teks",
+              "content": "Tema",
+              "fontFamily": "Inter",
+              "fontSize": 16,
+              "fill": "$ink"
+            },
+            {
+              "id": "P20f",
+              "type": "rectangle",
+              "name": "Aksen",
+              "width": "fill_container",
+              "height": 24,
+              "fill": "$accent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

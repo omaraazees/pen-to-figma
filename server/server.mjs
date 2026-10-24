@@ -13,6 +13,8 @@ import { normalize, topLevelOf, listFrames, normWeight } from './lib/normalize.m
 import { fetchIcons, readImages } from './lib/assets.mjs'
 import { Bridge } from './lib/bridge.mjs'
 import { notInFigma, weightsNotInFigma } from './lib/fonts.mjs'
+import { decodePng, encodePng, comparePixels } from './lib/pixels.mjs'
+import { fontMetrics, baselineShift } from './lib/metrics.mjs'
 
 const PORT = Number(process.env.PEN_TO_FIGMA_PORT) || 3056
 const bridge = new Bridge(PORT)
@@ -154,7 +156,28 @@ async function imageStatsOf(norm) {
   }
   return out
 }
+// Teks satu baris dengan tinggi baris bawaan font: geser baseline supaya huruf jatuh di piksel yang sama dengan
+// pen.dev (BUGS.md butir 19). Disimpan di node pen sebagai baselineShift, jadi ikut sidik isi dan sidik per layer:
+// kalau metrik font belum bisa diambil, teks dibangun tanpa koreksi dan dibangun ulang begitu metriknya ada.
+async function annotateTextBaselines(norm) {
+  const texts = []
+  const walk = (n) => {
+    if (n.type === 'text' && n.lineHeight === undefined && (n.textGrowth ?? 'auto') === 'auto' &&
+      typeof n.content === 'string' && !n.content.includes('\n') && typeof n.fontSize === 'number') texts.push(n)
+    for (const c of n.children ?? []) walk(c)
+  }
+  norm.roots.forEach(walk)
+  if (!texts.length) return
+  const metrics = await fontMetrics(texts.map((n) => n.fontFamily || 'Inter'))
+  for (const n of texts) {
+    const m = metrics[n.fontFamily || 'Inter']
+    const d = m ? baselineShift(m, n.fontSize) : 0
+    if (d) n.baselineShift = d
+  }
+}
+
 async function annotateHashes(norm) {
+  await annotateTextBaselines(norm)
   const stats = await imageStatsOf(norm)
   for (const root of norm.roots) {
     for (const sc of screensOf(root)) sc.penHash = await contentHash(sc, stats)
@@ -284,6 +307,7 @@ async function runImport(args, extra) {
         replaceSelection: args.replaceSelection,
         pageId: args.pageId,
         asSection: args.asSection,
+        sectionLevels: args.sectionLevels,
         keepName: args.keepName,
         fallbackFamily: args.fallbackFamily,
         duplicates: args.duplicates,
@@ -406,6 +430,7 @@ server.registerTool(
       replaceSelection: z.boolean().optional().describe('Ganti node yang sedang dipilih di Figma'),
       pageId: z.string().optional().describe('Id page Figma tujuan; default page yang sedang terbuka'),
       asSection: z.boolean().optional().describe('Paksa root jadi Section (true) atau Frame (false); default otomatis'),
+      sectionLevels: z.number().int().min(0).max(4).optional().describe('Mode new: jadikan root Section (1), juga frame anaknya jadi Section bersarang (2), dan seterusnya. Posisi tetap dihitung auto layout pen. Untuk frame penata kanvas (halaman, baris layar). Update pada hasil yang sudah jadi section mengikuti strukturnya sendiri; hasil impor lama berupa frame tidak diubah supaya id tetap'),
       keepName: z.boolean().optional().describe('Mode replace: pakai nama node lama (default true)'),
       fallbackFamily: z.string().optional().describe('Font pengganti kalau font pen tidak terpasang (default Inter)'),
       duplicates: z.enum(['replace', 'skip']).optional().describe('Mode update, kalau padanan di page lebih dari satu: "replace" (default) mengganti satu dan menghapus kembaran lainnya, "skip" melewati node itu'),
@@ -639,6 +664,82 @@ server.registerTool(
         }
       }
       return text(out)
+    } catch (err) {
+      return fail(err.message)
+    }
+  },
+)
+
+server.registerTool(
+  'pen_figma_compare',
+  {
+    title: 'Uji piksel terhadap ekspor pen',
+    description:
+      'Uji piksel: membandingkan ekspor PNG hasil impor di Figma dengan PNG acuan dari pen.dev, piksel demi piksel. Acuan direkam lebih dulu dengan Export dari MCP pencil (`Export([id], "png", oracleDir, {scale})`, berkas <idPen>.png) pada skala yang sama. Node Figma dicari lewat penanda asal hasil impor, seperti mode update. Kalau oracleDir berisi manifest.json ({ targets: [{ penNodeId, maxDifferentPercent, note }] }), nodeIds boleh kosong dan batas per node diambil dari situ. Hasil per node: persen piksel beda, rata-rata selisih, kotak area beda, lulus atau tidak, serta path PNG Figma dan gambar selisih (merah = beda). Hanya membaca Figma, tidak mengubah file.',
+    inputSchema: {
+      file: z.string().describe('Path file .pen yang diimpor, boleh diawali ~/'),
+      oracleDir: z.string().describe('Folder PNG acuan pen.dev (<idPen>.png), boleh berisi manifest.json'),
+      nodeIds: z.array(z.string()).optional().describe('Id node pen yang diuji; default semua target di manifest.json'),
+      scale: z.number().optional().describe('Skala ekspor Figma, harus sama dengan skala acuan. Default 2 (bawaan Export pen.dev)'),
+      threshold: z.number().min(0).max(255).optional().describe('Selisih kanal (0-255) yang masih dianggap sama, untuk anti-alias. Default 24'),
+      maxDifferentPercent: z.number().optional().describe('Batas lulus kalau manifest tidak menyebut batas untuk node itu. Default 1'),
+      outDir: z.string().optional().describe('Folder untuk PNG Figma dan gambar selisih; default <oracleDir>/hasil'),
+    },
+  },
+  async ({ file, oracleDir, nodeIds, scale, threshold, maxDifferentPercent, outDir }) => {
+    try {
+      const dir = expand(oracleDir)
+      let manifest = { targets: [] }
+      try { manifest = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8')) } catch {}
+      const limits = new Map((manifest.targets ?? []).map((t) => [String(t.penNodeId), t]))
+      const ids = nodeIds?.length ? nodeIds : [...limits.keys()]
+      if (!ids.length) return fail('Tidak ada node yang diuji: isi nodeIds atau tulis manifest.json di oracleDir.')
+      const out = expand(outDir || path.join(dir, 'hasil'))
+      await fs.mkdir(out, { recursive: true })
+      await waitForPlugin()
+      const look = await bridge.request('lookup', { ids, opts: { sourceFile: path.basename(expand(file)) } }, { timeoutMs: LONG_TIMEOUT })
+      const results = []
+      const figmaIds = []
+      for (const id of ids) {
+        const hits = look.found?.[id] ?? []
+        if (!hits.length) { results.push({ penNodeId: id, error: 'belum ada hasil impor di page ini' }); continue }
+        if (hits.length > 1) results.push({ penNodeId: id, note: hits.length + ' hasil impor, yang pertama dipakai' })
+        figmaIds.push({ id, figmaId: hits[0].id })
+      }
+      const ex = figmaIds.length ? await bridge.request('export', { ids: figmaIds.map((x) => x.figmaId), scale: scale ?? 2 }, { timeoutMs: LONG_TIMEOUT }) : { exports: [] }
+      const byFigma = new Map((ex.exports ?? []).map((e) => [e.id, e]))
+      for (const { id, figmaId } of figmaIds) {
+        const row = { penNodeId: id, figmaId }
+        const e = byFigma.get(figmaId)
+        const limit = limits.get(id)?.maxDifferentPercent ?? maxDifferentPercent ?? 1
+        if (limits.get(id)?.note) row.note = limits.get(id).note
+        try {
+          if (!e?.png) throw new Error('ekspor Figma gagal: ' + (e?.error ?? 'tanpa keterangan'))
+          const safe = id.replace(/[^A-Za-z0-9_-]/g, '_')
+          const figPng = Buffer.from(e.png, 'base64')
+          const figPath = path.join(out, safe + '.figma.png')
+          await fs.writeFile(figPath, figPng)
+          const oracle = decodePng(await fs.readFile(path.join(dir, id + '.png')))
+          const cmp = comparePixels(oracle, decodePng(figPng), { threshold: threshold ?? 24 })
+          const diffPath = path.join(out, safe + '.selisih.png')
+          await fs.writeFile(diffPath, encodePng(cmp.diff))
+          Object.assign(row, {
+            pass: cmp.differentPercent <= limit,
+            differentPercent: cmp.differentPercent,
+            limit,
+            meanDelta: cmp.meanDelta,
+            box: cmp.box,
+            size: cmp.sizeMatch ? `${cmp.width}x${cmp.height}` : `acuan ${oracle.width}x${oracle.height}, Figma beda ukuran`,
+            figma: figPath,
+            diff: diffPath,
+          })
+        } catch (err) {
+          row.error = err.code === 'ENOENT' ? 'acuan tidak ada: ' + path.join(dir, id + '.png') : err.message
+        }
+        results.push(row)
+      }
+      const tested = results.filter((r) => 'pass' in r)
+      return text({ passed: tested.filter((r) => r.pass).length, failed: tested.filter((r) => !r.pass).length, errors: results.filter((r) => r.error).length, results })
     } catch (err) {
       return fail(err.message)
     }

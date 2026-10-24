@@ -114,6 +114,31 @@ secara bawaan.
 - Update bertahap tetap aktif: bagian yang sidiknya sama persis dengan pen pada revisi pembangun yang sama memang
   identik.
 
+## Uji piksel terhadap pen.dev
+
+Cara ini meniru OpenPencil: pen.dev sendiri yang jadi acuan. `test/fixtures/pen-oracles/probes.pen` berisi satu
+frame kecil (240 x 160) per fitur yang diterjemahkan pembangun: isian dan sudut, garis per perataan dan per sisi,
+tiga jenis gradien, bayangan, blur, auto layout, gaya teks, bentuk, rotasi dan cermin, path, ikon pustaka, gambar,
+opasitas dan potong, komponen dengan override, variabel dengan tema. PNG acuannya (`P01.png` dan seterusnya, skala 2)
+diekspor langsung dari pen.dev.
+
+1. Impor probe ke file Figma uji: `pen_import` file `probes.pen`, node `P01` sampai `P20`, mode `new`.
+2. `pen_figma_compare` dengan `file` dan `oracleDir` folder itu. Batas per probe ada di `manifest.json`.
+   Server lama tanpa alat itu: ekspor dengan `pen_figma_check` (`outDir`, `scale: 2`) lalu
+   `node test/oracle/compare.mjs <outDir> P01=<idFigma> ...`.
+3. Hasil per probe: persen piksel beda (selisih kanal di atas 24 dari 255, supaya anti-alias tidak dihitung), kotak
+   area beda, PNG Figma, dan gambar selisih (merah = beda) di `hasil/` (tidak masuk git).
+
+Hasil 24 Okt 2026: 20 dari 20 lulus, sesudah perbaikan ikon (butir 18) dan baseline teks (butir 19). P11 dan P12
+memakai batas 4 dan 5 persen karena rasterisasi huruf Figma dan pen berbeda.
+
+Ikon pustaka mengikuti sumber yang dipakai pen.dev sendiri: lucide-static 0.563.0 dan Material Symbols opsz 24
+dengan bobot bawaan 200 (BUGS.md butir 18).
+
+Probe baru: tambah di `test/oracle/make-probes.mjs`, jalankan, buka `probes.pen` di pen.dev, lalu
+`Export(["Pxx"], "png", "<folder pen-oracles>", {scale: 2})` lewat MCP pencil. Perbaikan pembangun dianggap selesai
+kalau probe yang menyangkut fitur itu lulus.
+
 ## Kecepatan
 
 - Dengan `cloneRepeats: true`, bagian yang identik dan berulang (sidebar, header, kartu) dibangun sekali per impor lalu disalin (`clone`). Kunci
@@ -164,8 +189,10 @@ tampil benar di layarmu, tapi orang lain melihat font hilang. Untuk mencegahnya:
   yang sama tapi id-nya berbeda, jadi mode `update` tidak mengganti atau menghapusnya, hanya melaporkannya di
   `copiesLeft`.
 - Hasil impor yang isinya sudah diubah orang tidak ditimpa. Saat impor, plugin mencatat jumlah layer dan jumlah
-  karakter teks, serta posisi dan ukuran semua layer di dalamnya. Kalau saat `update` beda, node itu dilewati dan
-  dilaporkan di `editedSkipped`. Timpa dengan `overwriteEdited: true`. Yang tidak terdeteksi: perubahan warna saja.
+  karakter teks, posisi dan ukuran semua layer di dalamnya, serta tampilan tiap layer (isian, garis, efek, opasitas,
+  tampil atau sembunyi). Kalau saat `update` beda, node itu dilewati dan dilaporkan di `editedSkipped`. Timpa dengan
+  `overwriteEdited: true`. Hasil impor sebelum 24 Okt 2026 sidiknya belum memuat tampilan, jadi ganti warna di sana
+  baru terbaca sesudah node itu diimpor atau di-sync ulang sekali.
 - Kalau hasil impor asli untuk root yang sama lebih dari satu (impor baru dijalankan dua kali), satu diganti dan
   sisanya dihapus, dilaporkan di `removed`. Matikan dengan `duplicates: "skip"`.
 - Figma tidak menyimpan siapa pembuat tiap layer, jadi plugin tidak bisa tahu nama desainernya. Yang dicatat hanya

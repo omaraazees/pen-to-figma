@@ -50,7 +50,7 @@ test('library H:, override bersarang, tema, enabled', async () => {
 
   assert.ok(path.isAbsolute(find(root, 'IMG').fill.url))
   assert.equal(r.images.size, 1)
-  assert.deepEqual([...r.icons].sort(), ['lucide|check|', 'phosphor|seal-check-fill|'])
+  assert.deepEqual([...r.icons].sort(), ['lucide|check||l563', 'phosphor|seal-check-fill|'])
   assert.equal(r.stats.missingRefs, 1)
 })
 
@@ -116,7 +116,11 @@ test('daftar node', async () => {
 
 test('URL ikon', () => {
   assert.match(iconUrls('phosphor', 'SealCheck', 700)[0], /assets\/bold\/seal-check-bold\.svg$/)
-  assert.match(iconUrls('Material Symbols Rounded', 'arrow_back', 300)[0], /svg-300@.*\/rounded\/arrow_back\.svg$/)
+  assert.match(iconUrls('Material Symbols Rounded', 'arrow_back', 300)[0], /materialsymbolsrounded\/arrow_back\/wght300\/24px\.svg$/)
+  assert.match(iconUrls('Material Symbols Rounded', 'arrow_back', 300)[1], /svg-300@.*\/rounded\/arrow_back\.svg$/)
+  // Tanpa weight: bobot 200 seperti pen.dev. Bobot 400 memakai varian default.
+  assert.match(iconUrls('Material Symbols Outlined', 'home')[0], /materialsymbolsoutlined\/home\/wght200\/24px\.svg$/)
+  assert.match(iconUrls('Material Symbols Sharp', 'star_fill', 400)[0], /materialsymbolssharp\/star\/fill1\/24px\.svg$/)
   assert.match(iconUrls('lucide', 'chevron-down')[0], /lucide-static@.*\/chevron-down\.svg$/)
 })
 

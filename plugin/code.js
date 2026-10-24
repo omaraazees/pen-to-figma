@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = '557674c6'
+var PEN_BUILD = 'c938416b'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -393,6 +393,9 @@ var PenBuilder = (function () {
   // Revisi hasil pembangun. Naikkan setiap kali perbaikan mengubah layer yang dihasilkan (bentuk, warna, posisi),
   // supaya bagian yang dibangun versi lama tidak dipakai ulang sebagai "sama" oleh update bertahap.
   // 2: ikon garis ber-viewBox (butir 10), gradien angular (butir 16).
+  // Tidak dinaikkan untuk butir 18 (sumber ikon) dan 19 (baseline teks): keduanya hanya mengubah layer yang node
+  // pen-nya membawa nilai baru (kunci ikon dengan versi sumber, baselineShift), jadi kunci layer itu sudah berubah
+  // dengan sendirinya. Menaikkan revisi akan membangun ulang semua layer di semua hasil impor tanpa beda hasil.
   var OUTPUT_REV = 2
   function subtreeKey(pn) {
     if (pn.__k) return pn.__k
@@ -745,6 +748,18 @@ var PenBuilder = (function () {
     var w = parseSize(pn.width), h = parseSize(pn.height)
     if (growth === 'auto') {
       node.textAutoResize = 'WIDTH_AND_HEIGHT'
+      // Pen dan Figma membulatkan letak baseline di dalam kotak teks dengan cara berbeda (BUGS.md butir 19), jadi di
+      // ukuran tertentu huruf bergeser 1 px. Server menghitung gesernya dari metrik font (baselineShift). Kotak
+      // dikunci seukuran hasil ukur otomatis dan tinggi baris dibuat 2 x geser lebih besar atau kecil, rata atas:
+      // kotak tetap, huruf pindah tepat sebanyak geser.
+      var shift = Number(pn.baselineShift) || 0
+      if (shift) {
+        var bw = node.width, bh = node.height
+        node.lineHeight = { unit: 'PIXELS', value: bh + 2 * shift }
+        node.textAutoResize = 'NONE'
+        node.resize(Math.max(1, bw), Math.max(1, bh))
+        node.textAlignVertical = 'TOP'
+      }
       return
     }
     var fw = initialDim(w, node.width)
@@ -1115,7 +1130,15 @@ var PenBuilder = (function () {
   async function patchSubtree(old, pn, ctx) {
     var parent = old.parent
     var parentAuto = parent.type === 'FRAME' && parent.layoutMode !== 'NONE'
-    if (old.type === 'FRAME' && pn.type === 'frame') return await patchFrame(old, pn, parent, parentAuto, ctx)
+    if (old.type === 'SECTION' && levelsOf(old) > 0) return await patchSectionTree(old, pn, ctx)
+    if (old.type === 'FRAME' && pn.type === 'frame') {
+      // Di dalam section bertingkat, posisi berasal dari auto layout pen (tidak ada x/y di node pen): pertahankan.
+      var keepPos = parent.type === 'SECTION' && pn.x === undefined && pn.y === undefined
+      var px = old.x, py = old.y
+      var res = await patchFrame(old, pn, parent, parentAuto, ctx)
+      if (keepPos) { res.x = px; res.y = py }
+      return res
+    }
     var idx = parent.children.indexOf(old)
     var made = await tryCreate(pn, parent, parentAuto, ctx)
     if (!made) throw new Error('node pengganti gagal dibangun')
@@ -1123,6 +1146,125 @@ var PenBuilder = (function () {
     old.remove()
     return made
   }
+  // ── Section bertingkat (sectionLevels) ──────────────────────────────────
+  // Root (dan pada level 2 ke atas, frame anaknya) dijadikan Section Figma. Section tidak punya auto layout, jadi
+  // posisinya selalu dihitung Figma dulu di frame biasa yang dibangun dari pen, baru isinya dipindah ke section.
+  // Dengan begitu posisi sama persis dengan versi frame. Gaya frame yang tidak dimiliki section (garis, bayangan,
+  // sudut) tidak ikut; fitur ini untuk frame penata kanvas (halaman, baris layar), bukan untuk desain.
+  function levelsOf(node) {
+    try { return Number(node.getPluginData('sectionLevels')) || 0 } catch (e) { return 0 }
+  }
+  function convertible(pn) { return pn.type === 'frame' && (pn.children || []).length > 0 }
+  function newSection(parent, name, w, h, fills, levels) {
+    var sec = figma.createSection()
+    parent.appendChild(sec)
+    sec.name = name
+    sec.resizeWithoutConstraints(Math.max(1, w), Math.max(1, h))
+    try { sec.fills = fills } catch (e) {}
+    try { sec.setPluginData('sectionLevels', String(levels)) } catch (e) {}
+    return sec
+  }
+  // Frame yang sudah dibangun (posisi anak sudah dihitung Figma) diganti section berisi anak-anaknya.
+  function frameToSection(frame, pn, levels, parent, ctx) {
+    var sec = newSection(parent, frame.name, frame.width, frame.height, frame.fills, levels)
+    sec.x = frame.x
+    sec.y = frame.y
+    var kids = frame.children.slice()
+    var pkids = pn.children || []
+    // Posisi dibaca sebelum ada yang dipindah: frame auto layout menata ulang sisa anaknya begitu satu anak keluar.
+    var pos = kids.map(function (k) { return { x: k.x, y: k.y } })
+    var deeper = levels > 1 && kids.length === pkids.length
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i]
+      if (deeper && k.type === 'FRAME' && convertible(pkids[i])) {
+        var sub = frameToSection(k, pkids[i], levels - 1, sec, ctx)
+        sub.x = pos[i].x
+        sub.y = pos[i].y
+        markSource(sub, pkids[i].id, ctx.opts.sourceFile)
+        k.remove()
+      } else {
+        sec.appendChild(k)
+        k.x = pos[i].x
+        k.y = pos[i].y
+      }
+    }
+    try { sec.setPluginData('pk', subtreeKey(pn)) } catch (e) {}
+    return sec
+  }
+  // Update section bertingkat: isi yang bukan section diperbarui bertahap di frame sementara yang dibangun dari pen
+  // (supaya auto layout menghitung posisi), section anak diperbarui lebih dulu dan diwakili kotak seukurannya.
+  async function patchSectionTree(sec, pn, ctx) {
+    var levels = levelsOf(sec)
+    var shallow = {}
+    for (var k in pn) if (k !== 'children' && k.charAt(0) !== '_') shallow[k] = pn[k]
+    shallow.children = []
+    var temp = await createNode(shallow, figma.currentPage, false, ctx)
+    ctx.made--
+    var pkids = pn.children || []
+    var olds = sec.children.slice()
+    var used = {}
+    var subs = {}
+    for (var i = 0; i < pkids.length; i++) {
+      if (!(levels > 1 && convertible(pkids[i]))) continue
+      var os = null
+      for (var j = 0; j < olds.length && !os; j++) {
+        var o = olds[j]
+        if (!used[o.id] && o.type === 'SECTION' && (sourceOf(o) === String(pkids[i].id) || o.name === pkids[i].name)) os = o
+      }
+      if (os) {
+        used[os.id] = true
+        await patchSectionTree(os, pkids[i], ctx)
+        subs[i] = os
+      } else {
+        var built = await tryCreate(pkids[i], figma.currentPage, false, ctx)
+        if (built) {
+          subs[i] = frameToSection(built, pkids[i], levels - 1, sec, ctx)
+          markSource(subs[i], pkids[i].id, ctx.opts.sourceFile)
+          built.remove()
+        }
+      }
+    }
+    // Isi biasa pindah ke frame sementara, lalu diperbarui bertahap seperti anak frame.
+    var plain = [], plainIdx = []
+    for (var a = 0; a < pkids.length; a++) if (!(a in subs) && !(levels > 1 && convertible(pkids[a]))) { plain.push(pkids[a]); plainIdx.push(a) }
+    for (var b = 0; b < olds.length; b++) if (!used[olds[b].id] && olds[b].type !== 'SECTION') temp.appendChild(olds[b])
+    var auto = hasLayout(pn)
+    var out = await patchChildren(temp, plain, auto, ctx)
+    // Kotak pengganti section anak, di urutan pen, supaya auto layout memberi tempat yang sama.
+    var holders = {}
+    var order = []
+    for (var c = 0, pi = 0; c < pkids.length; c++) {
+      if (c in subs) {
+        var r = figma.createRectangle()
+        r.resize(Math.max(0.01, subs[c].width), Math.max(0.01, subs[c].height))
+        r.fills = []
+        holders[c] = r
+        order.push(r)
+      } else if (plainIdx[pi] === c) { if (out[pi]) order.push(out[pi]); pi++ }
+    }
+    for (var d = 0; d < order.length; d++) temp.insertChild(d, order[d])
+    try { temp.resize(Math.max(0.01, temp.width), Math.max(0.01, temp.height)) } catch (e) {}
+    var pos = order.map(function (n) { return { x: n.x, y: n.y } })
+    sec.resizeWithoutConstraints(Math.max(1, temp.width), Math.max(1, temp.height))
+    try { sec.fills = temp.fills } catch (e) {}
+    for (var e2 = 0; e2 < order.length; e2++) {
+      var node = order[e2]
+      var target = node
+      for (var hc in holders) if (holders[hc] === node) target = subs[hc]
+      sec.appendChild(target)
+      target.x = pos[e2].x
+      target.y = pos[e2].y
+      if (target !== node) node.remove()
+    }
+    // Section lama yang tidak ada lagi di pen dibuang.
+    for (var f = 0; f < olds.length; f++) if (!used[olds[f].id] && olds[f].type === 'SECTION' && !olds[f].removed) olds[f].remove()
+    temp.remove()
+    sec.name = pn.name ? String(pn.name) : sec.name
+    try { sec.setPluginData('pk', subtreeKey(pn)) } catch (e) {}
+    ctx.patched++
+    return sec
+  }
+
   // Bisa diperbarui bertahap kalau root atau bagian di dalamnya sudah punya sidik per layer. Root lama yang sidiknya
   // hanya ada di dalam (misalnya karena bagiannya pernah diimpor satu per satu) tetap diperbarui bertahap: frame
   // dicocokkan lewat sidik atau nama, jadi yang tidak berubah tidak dibangun ulang. Root tanpa sidik sama sekali
@@ -1174,21 +1316,63 @@ var PenBuilder = (function () {
     try { self = node.getPluginData('selfId') || '' } catch (e) {}
     return !self || self === node.id
   }
-  // Sidik isi: jumlah layer, jumlah karakter teks, serta posisi dan ukuran semua layer di dalam node, dicatat
-  // sesudah impor. Kalau saat impor berikutnya beda, ada orang yang menambah, menghapus, menggeser, mengubah ukuran,
-  // atau mengubah teks di dalamnya. Perubahan warna saja tidak terbaca.
+  // Sidik isi: jumlah layer, jumlah karakter teks, posisi dan ukuran semua layer, serta tampilan tiap layer (isian,
+  // garis, efek, opasitas, tampil atau sembunyi), dicatat sesudah impor. Kalau saat impor berikutnya beda, ada orang
+  // yang menambah, menghapus, menggeser, mengubah ukuran, mengubah teks, atau mengganti warna di dalamnya.
+  function r4(v) { return typeof v === 'number' ? Math.round(v * 10000) / 10000 : v }
+  function colorKey(c) { return c ? [r4(c.r), r4(c.g), r4(c.b), c.a === undefined ? 1 : r4(c.a)].join(',') : '' }
+  function paintKey(p) {
+    var k = [p.type, p.visible === false ? 0 : 1, p.opacity === undefined ? 1 : r4(p.opacity), p.blendMode || '']
+    if (p.color) k.push(colorKey(p.color))
+    if (p.gradientStops) k.push(p.gradientStops.map(function (g) { return r4(g.position) + '@' + colorKey(g.color) }).join(';'))
+    if (p.gradientTransform) k.push(p.gradientTransform.map(function (row) { return row.map(r4).join(',') }).join(';'))
+    if (p.imageHash) k.push(p.imageHash, p.scaleMode || '')
+    return k.join('|')
+  }
+  function paintsKey(v) {
+    if (!v || v === figma.mixed || !v.length) return ''
+    var out = []
+    for (var i = 0; i < v.length; i++) out.push(paintKey(v[i]))
+    return out.join('/')
+  }
+  function effectsKey(v) {
+    if (!v || v === figma.mixed || !v.length) return ''
+    return v.map(function (e) {
+      var o = e.offset ? r4(e.offset.x) + ',' + r4(e.offset.y) : ''
+      return [e.type, e.visible === false ? 0 : 1, r4(e.radius), r4(e.spread), o, colorKey(e.color), e.blendMode || ''].join('|')
+    }).join('/')
+  }
+  function looksKey(n) {
+    var k = [n.visible === false ? 0 : 1, 'opacity' in n ? r4(n.opacity) : 1]
+    if ('fills' in n) {
+      if (n.fills === figma.mixed && n.type === 'TEXT') {
+        // Teks dengan warna per rentang: warna tiap rentang ikut dicatat.
+        try { k.push(n.getStyledTextSegments(['fills']).map(function (sg) { return sg.start + '-' + sg.end + ':' + paintsKey(sg.fills) }).join(';')) } catch (e) { k.push('mixed') }
+      } else k.push(paintsKey(n.fills))
+    }
+    if ('strokes' in n) k.push(paintsKey(n.strokes))
+    if ('effects' in n) k.push(effectsKey(n.effects))
+    return k.join('#')
+  }
+  function strHash(str) {
+    var h = 2166136261
+    for (var i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619)
+    return h >>> 0
+  }
   function fingerprint(node) {
-    if (!('findAll' in node)) return '0:0:0'
+    if (!('findAll' in node)) return '0:0:0:0'
     var all = node.findAll(function () { return true })
-    var chars = 0, geo = 0
+    var chars = 0, geo = 0, look = 0
     for (var i = 0; i < all.length; i++) {
       var n = all[i]
       if (n.type === 'TEXT') chars += n.characters.length
       // Posisi dan ukuran tiap layer, dibulatkan, dijumlah tanpa bergantung urutan.
       var h = Math.imul(Math.round(n.x) + 7919, 31) ^ Math.imul(Math.round(n.y) + 104729, 131) ^ Math.imul(Math.round(n.width) + 1299709, 524287) ^ Math.imul(Math.round(n.height) + 15485863, 8191)
       geo = (geo + (h >>> 0)) >>> 0
+      // Tampilan digabung dengan posisi layernya, supaya dua layer yang bertukar warna tetap terbaca.
+      look = (look + ((strHash(looksKey(n)) ^ h) >>> 0)) >>> 0
     }
-    return all.length + ':' + chars + ':' + geo
+    return all.length + ':' + chars + ':' + geo + ':' + look
   }
   function stampFingerprint(node) {
     try { node.setPluginData('contentPrint', fingerprint(node)) } catch (e) {}
@@ -1198,8 +1382,10 @@ var PenBuilder = (function () {
     try { saved = node.getPluginData('contentPrint') || '' } catch (e) {}
     if (saved === '') return false
     var now = fingerprint(node)
-    // Sidik versi lama hanya punya dua bagian (layer dan karakter): bandingkan bagian itu saja.
-    if (saved.split(':').length === 2) return saved !== now.split(':').slice(0, 2).join(':')
+    // Sidik versi lama hanya punya dua bagian (layer dan karakter) atau tiga (tanpa tampilan): bandingkan bagian
+    // yang ada saja.
+    var parts = saved.split(':').length
+    if (parts < 4) return saved !== now.split(':').slice(0, parts).join(':')
     return saved !== now
   }
   function sourceOf(node) {
@@ -1426,7 +1612,10 @@ var PenBuilder = (function () {
           continue
         }
       }
-      var asSection = opts.asSection === true || (opts.asSection !== false && (old ? old.type === 'SECTION' : root.type === 'frame' && root.layout === 'none' && (root.children || []).length > 0))
+      var levels = old ? (old.type === 'SECTION' ? levelsOf(old) : 0) : Math.max(0, Number(opts.sectionLevels) || 0)
+      if (old && old.type !== 'SECTION' && Number(opts.sectionLevels) > 0) ctx.warn('"' + (root.name || root.id) + '" sudah ada sebagai frame: sectionLevels hanya berlaku untuk impor baru supaya id tidak berubah.')
+      if (levels > 0 && !convertible(root)) levels = 0
+      var asSection = levels > 0 ? false : opts.asSection === true || (opts.asSection !== false && (old ? old.type === 'SECTION' : root.type === 'frame' && root.layout === 'none' && (root.children || []).length > 0))
       if (opts.deadline && Date.now() > opts.deadline) {
         ctx.warn('Impor dihentikan karena tenggat lewat: ' + (roots.length - r) + ' dari ' + roots.length + ' root belum diimpor, mulai dari "' + (root.name || root.id) + '".')
         aborted = true
@@ -1441,6 +1630,13 @@ var PenBuilder = (function () {
         if (subtree) {
           made = await patchSubtree(old, root, ctx)
           patched = true
+        } else if (old && levels > 0 && opts.mode === 'update') {
+          made = await patchSectionTree(old, root, ctx)
+          patched = true
+        } else if (levels > 0 && !old) {
+          var asFrame = await buildRoot(root, container, ctx, false)
+          made = asFrame ? frameToSection(asFrame, root, levels, container, ctx) : null
+          if (asFrame) asFrame.remove()
         } else if (old && opts.mode === 'update' && opts.patch !== false && opts.inPlace !== false && canPatch(old, root)) {
           made = await patchRoot(old, root, ctx)
           patched = true
@@ -1649,7 +1845,9 @@ var PenBuilder = (function () {
       var n = await figma.getNodeByIdAsync(items[i].id)
       if (!n) continue
       try { n.setPluginData('penHash', String(items[i].penHash || '')) } catch (e) { continue }
-      if (!n.getPluginData('contentPrint')) stampFingerprint(n)
+      // Sidik isi versi lama (tanpa tampilan) yang belum terbaca diubah ditingkatkan ke versi sekarang.
+      var print = n.getPluginData('contentPrint')
+      if (!print || (print.split(':').length < 4 && !editedSinceImport(n))) stampFingerprint(n)
       done.push(n.id)
     }
     return { stamped: done }

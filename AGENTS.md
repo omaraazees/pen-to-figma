@@ -49,6 +49,8 @@ Umar (20 Okt 2026): ketepatan 100 persen lebih penting daripada kecepatan.
 ## Mengubah plugin
 
 - Setiap perubahan di `plugin/builder.js` atau `plugin/src/main.js` wajib diikuti `node plugin/build.mjs`.
+- Perbaikan pembangun diuji dengan uji piksel (README, "Uji piksel terhadap pen.dev"): impor probe yang menyangkut
+  fitur itu ke file uji lalu `pen_figma_compare`. Selesai kalau probe itu lulus dan probe lain tidak memburuk.
 - `npm test` di `server/` sebelum commit.
 - Nama layer Figma tidak boleh menyebut pen.dev atau nama tool.
 - Uji perubahan pembangun di file Figma uji (Untitled), satu perubahan per kali, sebelum dipakai di file tim.

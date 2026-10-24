@@ -8,6 +8,7 @@
 //   - ikon library dan gambar dikumpulkan supaya bisa diambil server
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { ICON_SOURCE } from './assets.mjs'
 
 const SKIP_TYPES = new Set(['note', 'prompt', 'context', 'script', 'browser'])
 const MAX_REF_DEPTH = 40
@@ -492,7 +493,9 @@ function collectImages(node, set) {
 
 export function iconKey(n) {
   if (!n.library || !n.icon || typeof n.icon !== 'string') return null
-  return `${n.library}|${n.icon}|${n.weight ?? ''}`
+  const lib = String(n.library).toLowerCase()
+  const src = lib === 'lucide' ? ICON_SOURCE.lucide : /^material symbols /.test(lib) ? ICON_SOURCE.material : ''
+  return `${n.library}|${n.icon}|${n.weight ?? ''}` + (src ? '|' + src : '')
 }
 
 // ── API publik ───────────────────────────────────────────────────────────────

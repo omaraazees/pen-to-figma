@@ -1,0 +1,110 @@
+{
+  "document": "probes.pen",
+  "scale": 2,
+  "threshold": 24,
+  "targets": [
+    {
+      "penNodeId": "P01",
+      "name": "Probe 01 - Isian dan sudut",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P02",
+      "name": "Probe 02 - Garis dalam tengah luar",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P03",
+      "name": "Probe 03 - Garis per sisi",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P04",
+      "name": "Probe 04 - Gradien linear",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P05",
+      "name": "Probe 05 - Gradien radial",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P06",
+      "name": "Probe 06 - Gradien angular",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P07",
+      "name": "Probe 07 - Bayangan luar dan dalam",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P08",
+      "name": "Probe 08 - Blur",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P09",
+      "name": "Probe 09 - Auto layout horizontal",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P10",
+      "name": "Probe 10 - Auto layout vertikal isi penuh",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P11",
+      "name": "Probe 11 - Teks gaya",
+      "maxDifferentPercent": 4,
+      "note": "Posisi teks sama persis. Sisa: rasterisasi huruf beda mesin dan Inter Italic di pen sedikit lebih lebar (versi font beda, BUGS.md butir 19)"
+    },
+    {
+      "penNodeId": "P12",
+      "name": "Probe 12 - Teks bungkus dan rata",
+      "maxDifferentPercent": 5,
+      "note": "Rasterisasi huruf beda mesin; kotak teks dan baris sama persis"
+    },
+    {
+      "penNodeId": "P13",
+      "name": "Probe 13 - Elips busur cincin poligon",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P14",
+      "name": "Probe 14 - Rotasi dan cermin",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P15",
+      "name": "Probe 15 - Path garis ikon",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P16",
+      "name": "Probe 16 - Ikon pustaka",
+      "maxDifferentPercent": 1,
+      "note": "Phosphor dan feather tidak diuji di sini; selisih keduanya di bawah 0,2 px pada 24 px"
+    },
+    {
+      "penNodeId": "P17",
+      "name": "Probe 17 - Gambar",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P18",
+      "name": "Probe 18 - Opasitas dan potong",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P19",
+      "name": "Probe 19 - Komponen dan override",
+      "maxDifferentPercent": 1
+    },
+    {
+      "penNodeId": "P20",
+      "name": "Probe 20 - Variabel dan tema",
+      "maxDifferentPercent": 1
+    }
+  ]
+}

@@ -90,6 +90,23 @@ test('builder: impor baru, update, salinan, suntingan, kembaran, rapikan', async
   r = await run({ mode: 'update' })
   assert.equal(r.created.length, 1, 'dikembalikan ke posisi semula: dianggap utuh lagi')
 
+  // Warna saja yang diganti orang: juga terbaca sebagai diubah.
+  const painted = page.children.find((c) => c !== copy).findAll((c) => c.type !== 'TEXT')[0]
+  const fillsBefore = painted.fills
+  painted.fills = [{ type: 'SOLID', color: { r: 1, g: 0, b: 0 }, opacity: 1, visible: true }]
+  r = await run({ mode: 'update' })
+  assert.equal(r.editedSkipped.length, 1, 'ganti warna terbaca')
+  painted.fills = fillsBefore
+  r = await run({ mode: 'update' })
+  assert.equal(r.created.length, 1, 'warna dikembalikan: dianggap utuh lagi')
+
+  // Sidik isi versi lama (tiga bagian, tanpa tampilan) tetap dibandingkan pada bagian yang ada saja.
+  const legacy = page.children.find((c) => c !== copy)
+  legacy._pd.contentPrint = legacy._pd.contentPrint.split(':').slice(0, 3).join(':')
+  painted.fills = [{ type: 'SOLID', color: { r: 0, g: 1, b: 0 }, opacity: 1, visible: true }]
+  r = await run({ mode: 'update' })
+  assert.equal(r.editedSkipped.length, 0, 'sidik lama tidak membaca warna')
+
   // Tenggat sudah lewat: tidak ada section tanggung yang tertinggal.
   const countBefore = page.children.length
   r = await run({ mode: 'new', deadline: Date.now() - 1 })
@@ -250,4 +267,48 @@ test('builder: impor lama tanpa sidik per layer diberi sidik tanpa dibangun ulan
   const st2 = await ctx.PB.stampKeys([{ id: scr.id, root: tree('Baru').roots[0] }])
   assert.equal(st2.stamped[0].complete, false)
   scr.remove()
+})
+
+test('builder: sectionLevels menjadikan root dan baris section bersarang, update bertahap di dalamnya', async () => {
+  const row = (id, title, txt) => ({ id, type: 'frame', name: 'Flow row - ' + title, layout: 'vertical', gap: 20, children: [
+    { id: id + 't', type: 'text', name: 'Row title', content: title, fontFamily: 'Inter', fontSize: 20 },
+    { id: id + 's', type: 'frame', name: 'Screens', layout: 'horizontal', gap: 40, children: [
+      { id: id + 'a', type: 'frame', name: 'Screen - 1920', layout: 'vertical', width: 1920, height: 'fit_content', children: [{ id: id + 'at', type: 'text', name: 'Isi', content: txt, fontFamily: 'Inter', fontSize: 16 }] },
+    ] },
+  ] })
+  const tree = (txt) => ({ roots: [{ id: 'LP', type: 'frame', name: 'Landing page', layout: 'vertical', gap: 200, padding: 100, fill: '#444444', children: [row('R1', 'Satu', 'Tetap'), row('R2', 'Dua', txt)] }], icons: {}, images: {} })
+  const r1 = await ctx.PB.build(tree('Lama'), { sourceFile: 'sec.pen', mode: 'new', sectionLevels: 2 })
+  const root = page.children.find((c) => c.id === r1.created[0].id)
+  assert.equal(root.type, 'SECTION')
+  assert.deepEqual(root.children.map((c) => c.type + ':' + c.name), ['SECTION:Flow row - Satu', 'SECTION:Flow row - Dua'])
+  const row2 = root.children[1]
+  assert.deepEqual(row2.children.map((c) => c.type + ':' + c.name), ['TEXT:Row title', 'FRAME:Screens'])
+  const screen2 = row2.children[1].children[0]
+  const row1Ids = [root.children[0].id, ...root.children[0].findAll().map((x) => x.id)]
+
+  const r2 = await ctx.PB.build(tree('Baru'), { sourceFile: 'sec.pen', mode: 'update' })
+  assert.equal(r2.created[0].id, root.id, 'section root tetap')
+  assert.equal(root.children[1], row2, 'section baris tetap')
+  assert.deepEqual([root.children[0].id, ...root.children[0].findAll().map((x) => x.id)], row1Ids, 'baris yang tidak berubah tidak disentuh')
+  assert.equal(row2.children[1].children[0], screen2, 'layar tetap')
+  assert.equal(screen2.children[0].characters, 'Baru')
+  assert.equal(r2.nodes, 1)
+  assert.equal(page.children.filter((c) => c.type === 'FRAME' && c.name === 'Landing page').length, 0, 'frame sementara dibuang')
+  root.remove()
+})
+
+test('builder: baselineShift mengunci kotak teks dan menggeser tinggi baris', async () => {
+  const tree = { roots: [{ id: 'BL', type: 'frame', name: 'Baseline', layout: 'vertical', children: [
+    { id: 'BLa', type: 'text', name: 'Geser', content: 'Halo', fontFamily: 'Inter', fontSize: 16, baselineShift: 1 },
+    { id: 'BLb', type: 'text', name: 'Tetap', content: 'Halo', fontFamily: 'Inter', fontSize: 16 },
+  ] }], icons: {}, images: {} }
+  const r = await ctx.PB.build(tree, { sourceFile: 'bl.pen', mode: 'new' })
+  const root = page.children.find((c) => c.id === r.created[0].id)
+  const [a, b] = root.children
+  assert.equal(a.textAutoResize, 'NONE')
+  assert.equal(a.textAlignVertical, 'TOP')
+  assert.equal(a.lineHeight.unit, 'PIXELS')
+  assert.equal(a.lineHeight.value, a.height + 2)
+  assert.equal(b.textAutoResize, 'WIDTH_AND_HEIGHT')
+  root.remove()
 })

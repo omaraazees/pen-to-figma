@@ -8,12 +8,21 @@ const CACHE_DIR = path.join(os.homedir(), '.cache', 'pen-to-figma', 'icons')
 const kebab = (s) => s.trim().replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/[\s_]+/g, '-').toLowerCase()
 const snake = (s) => s.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s-]+/g, '_').toLowerCase()
 
+// Versi sumber ikon disamakan dengan font yang dipakai pen.dev sendiri (dibaca dari aplikasinya, 24 Okt 2026):
+// lucide-static 0.563.0, Material Symbols font variabel pada opsz 24 (nilai bawaan font) dan bobot 200 kalau
+// node tidak menyebut weight. Diukur lewat uji piksel: bobot eksplisit 100-700 dipetakan apa adanya.
+// Ganti ICON_SOURCE setiap kali sumber berubah: nilainya ikut di kunci ikon, jadi ikon yang sudah diimpor dengan
+// sumber lama terbaca berubah dan dibangun ulang saat update, dan cache SVG lama tidak dipakai.
+export const ICON_SOURCE = { lucide: 'l563', material: 'o24' }
+const MATERIAL_DEFAULT_WEIGHT = 200
+
 /** URL kandidat untuk satu ikon. Dicoba berurutan sampai ada yang berhasil. */
 export function iconUrls(library, icon, weight) {
   const lib = String(library).toLowerCase()
-  const w = Number(weight) || 400
+  const ms = lib.match(/^material symbols (outlined|rounded|sharp)$/)
+  const w = Number(weight) || (ms ? MATERIAL_DEFAULT_WEIGHT : 400)
   if (lib === 'lucide') {
-    return [`https://unpkg.com/lucide-static@0.460.0/icons/${kebab(icon)}.svg`]
+    return [`https://unpkg.com/lucide-static@0.563.0/icons/${kebab(icon)}.svg`]
   }
   if (lib === 'feather') {
     return [`https://unpkg.com/feather-icons@4.29.2/dist/icons/${kebab(icon)}.svg`]
@@ -27,15 +36,17 @@ export function iconUrls(library, icon, weight) {
     const file = style === 'regular' ? `${name}.svg` : `${name}-${style}.svg`
     return [`https://unpkg.com/@phosphor-icons/core@2.1.1/assets/${style}/${file}`]
   }
-  const ms = lib.match(/^material symbols (outlined|rounded|sharp)$/)
   if (ms) {
-    const weightPkg = Math.min(700, Math.max(100, Math.round(w / 100) * 100))
+    const wg = Math.min(700, Math.max(100, Math.round(w / 100) * 100))
     let name = snake(icon)
     let fill = false
     const f = name.match(/[_-]fill$/)
     if (f) { fill = true; name = name.slice(0, -f[0].length) }
-    const base = `https://unpkg.com/@material-symbols/svg-${weightPkg}@0.27.0/${ms[1]}/${name}`
-    return fill ? [`${base}-fill.svg`, `${base}.svg`] : [`${base}.svg`]
+    // Sumber utama: ekspor SVG resmi Google per opsz. Cadangan: paket npm (opsz 48, bentuk sedikit beda).
+    const variant = (wg === 400 ? '' : `wght${wg}`) + (fill ? 'fill1' : '') || 'default'
+    const google = `https://fonts.gstatic.com/s/i/short-term/release/materialsymbols${ms[1]}/${name}/${variant}/24px.svg`
+    const base = `https://unpkg.com/@material-symbols/svg-${wg}@0.27.0/${ms[1]}/${name}`
+    return fill ? [google, `${base}-fill.svg`, `${base}.svg`] : [google, `${base}.svg`]
   }
   return []
 }
@@ -56,6 +67,7 @@ export async function fetchIcons(keys) {
   await Promise.all([...keys].map(async (key) => {
     const [library, icon, weight] = key.split('|')
     const cacheFile = path.join(CACHE_DIR, encodeURIComponent(key) + '.svg')
+    // Kunci sudah memuat versi sumber (ICON_SOURCE), jadi cache dari sumber lama tidak terbaca.
     try {
       icons[key] = await fs.readFile(cacheFile, 'utf8')
       return
