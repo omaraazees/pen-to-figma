@@ -339,9 +339,26 @@ var PenBuilder = (function () {
     this.fontUse = {}
     this.existing = null
     this.fontBook = null
+    // Id node Figma yang punya comment (dibaca server lewat REST). Node ini tidak pernah dihapus saat impor.
+    this.protect = {}
+    var pr = (opts && opts.protect) || []
+    for (var pi = 0; pi < pr.length; pi++) this.protect[String(pr[pi])] = true
+    this.commentKept = []
     this.onProgress = (opts && opts.onProgress) || function () {}
   }
   Ctx.prototype.warn = function (m) { if (this.warnings.length < 200) this.warnings.push(m) }
+  // Comment Figma menempel ke id node. Kalau node lama dihapus lalu diganti node baru, pin comment lepas dari layar
+  // (Umar, 28 Okt 2026: komentar jangan hilang ketika push). Node yang punya comment dibiarkan dan dilaporkan.
+  Ctx.prototype.guarded = function (node) { return !!(node && this.protect[node.id]) }
+  Ctx.prototype.drop = function (node, why) {
+    if (!node || node.removed) return true
+    if (this.guarded(node)) {
+      this.commentKept.push({ id: node.id, name: node.name, reason: why })
+      return false
+    }
+    node.remove()
+    return true
+  }
   Ctx.prototype.count = function (m) { this.counts[m] = (this.counts[m] || 0) + 1 }
   Ctx.prototype.imageHash = function (url) {
     if (this.hashes[url] !== undefined) return this.hashes[url]
@@ -941,15 +958,15 @@ var PenBuilder = (function () {
     return old.type === 'SECTION' || old.type === 'FRAME'
   }
 
-  function adopt(old, made) {
-    if (old.type === 'SECTION') adoptSection(old, made)
-    else adoptFrame(old, made)
+  function adopt(old, made, ctx) {
+    if (old.type === 'SECTION') adoptSection(old, made, ctx)
+    else adoptFrame(old, made, ctx)
   }
 
   // Frame: anak lama dibuang, anak baru dipindah masuk, lalu tampilan, layout, dan ukuran disalin.
-  function adoptFrame(old, made) {
+  function adoptFrame(old, made, ctx) {
     var oldKids = old.children.slice()
-    for (var i = 0; i < oldKids.length; i++) oldKids[i].remove()
+    for (var i = 0; i < oldKids.length; i++) ctx.drop(oldKids[i], 'diganti isi baru')
     if ('layoutMode' in old) old.layoutMode = 'NONE'
     var kids = made.children.slice()
     for (var j = 0; j < kids.length; j++) old.appendChild(kids[j])
@@ -961,7 +978,7 @@ var PenBuilder = (function () {
 
   // Section: layar yang punya penanda asal sama dipertahankan dan isinya ditukar (id layar tetap), yang baru
   // ditambahkan, yang sudah tidak ada di pen dibuang. Urutan mengikuti hasil bangun baru.
-  function adoptSection(old, made) {
+  function adoptSection(old, made, ctx) {
     try { old.resizeWithoutConstraints(Math.max(1, made.width), Math.max(1, made.height)) } catch (e) {}
     copyProps(old, made, ['fills'])
     var bySource = {}
@@ -977,7 +994,7 @@ var PenBuilder = (function () {
       var src = sourceOf(nc)
       var oc = src ? bySource[src] : null
       if (oc && !kept[oc.id] && oc.type === nc.type && nc.type === 'FRAME') {
-        adoptFrame(oc, nc)
+        adoptFrame(oc, nc, ctx)
         oc.name = nc.name
         // Sidik isi pen ikut pindah dari hasil bangun baru ke layar lama.
         try { oc.setPluginData('penHash', nc.getPluginData('penHash') || '') } catch (e) {}
@@ -991,7 +1008,7 @@ var PenBuilder = (function () {
         old.appendChild(nc)
       }
     }
-    for (var r = 0; r < olds.length; r++) if (!kept[olds[r].id] && !olds[r].removed) olds[r].remove()
+    for (var r = 0; r < olds.length; r++) if (!kept[olds[r].id]) ctx.drop(olds[r], 'tidak ada lagi di pen')
   }
 
   // ── Sync bertahap ────────────────────────────────────────────────────────
@@ -1047,7 +1064,7 @@ var PenBuilder = (function () {
       }
       out[b] = match ? await patchFrame(match, pn, old, auto, ctx) : await tryCreate(pn, old, auto, ctx)
     }
-    for (var r = 0; r < olds.length; r++) if (!used[olds[r].id] && !olds[r].removed) olds[r].remove()
+    for (var r = 0; r < olds.length; r++) if (!used[olds[r].id]) ctx.drop(olds[r], 'tidak ada lagi di pen')
     var at = 0
     for (var c = 0; c < kids.length; c++) {
       if (!out[c]) continue
@@ -1136,6 +1153,11 @@ var PenBuilder = (function () {
       var res = await patchFrame(old, pn, parent, parentAuto, ctx)
       if (keepPos) { res.x = px; res.y = py }
       return res
+    }
+    if (ctx.guarded(old)) {
+      // Tipe berubah, jadi node lama tidak bisa diperbarui di tempat; karena ada comment, node lama dibiarkan.
+      ctx.commentKept.push({ id: old.id, name: old.name, reason: 'tidak diperbarui: tipe berubah, ganti node akan melepas comment' })
+      return old
     }
     var idx = parent.children.indexOf(old)
     var made = await tryCreate(pn, parent, parentAuto, ctx)
@@ -1255,7 +1277,7 @@ var PenBuilder = (function () {
       if (target !== node) node.remove()
     }
     // Section lama yang tidak ada lagi di pen dibuang.
-    for (var f = 0; f < olds.length; f++) if (!used[olds[f].id] && olds[f].type === 'SECTION' && !olds[f].removed) olds[f].remove()
+    for (var f = 0; f < olds.length; f++) if (!used[olds[f].id] && olds[f].type === 'SECTION') ctx.drop(olds[f], 'tidak ada lagi di pen')
     temp.remove()
     sec.name = pn.name ? String(pn.name) : sec.name
     try { sec.setPluginData('pk', subtreeKey(pn)) } catch (e) {}
@@ -1587,6 +1609,7 @@ var PenBuilder = (function () {
             if (hits[hj] === keep) continue
             // Kembaran yang isinya sudah diubah orang tidak dihapus.
             if (opts.overwriteEdited !== true && editedSinceImport(hits[hj])) { edited.push({ id: hits[hj].id, name: hits[hj].name, source: root.id, kept: 'kembaran' }); continue }
+            if (ctx.guarded(hits[hj])) { ctx.drop(hits[hj], 'kembaran lama'); continue }
             removed.push({ id: hits[hj].id, name: hits[hj].name, duplicateOf: root.id })
             hits[hj].remove()
           }
@@ -1610,7 +1633,11 @@ var PenBuilder = (function () {
           continue
         }
       }
-      var levels = old ? (old.type === 'SECTION' ? levelsOf(old) : 0) : Math.max(0, Number(opts.sectionLevels) || 0)
+      // Root level atas pen yang baru diimpor selalu jadi Section (Umar, 27 Okt 2026), juga kalau memakai auto
+      // layout: dibangun sebagai frame dulu supaya ukuran dan posisi anak dihitung Figma, lalu diganti section.
+      var topNew = !old && opts.mode !== 'replace' && opts.asSection !== false && convertible(root) &&
+        (opts.asSection === true || (opts.topLevel || []).indexOf(String(root.id)) >= 0)
+      var levels = old ? (old.type === 'SECTION' ? levelsOf(old) : 0) : Math.max(topNew && root.layout !== 'none' ? 1 : 0, Number(opts.sectionLevels) || 0)
       if (old && old.type !== 'SECTION' && Number(opts.sectionLevels) > 0) ctx.warn('"' + (root.name || root.id) + '" sudah ada sebagai frame: sectionLevels hanya berlaku untuk impor baru supaya id tidak berubah.')
       if (levels > 0 && !convertible(root)) levels = 0
       var asSection = levels > 0 ? false : opts.asSection === true || (opts.asSection !== false && (old ? old.type === 'SECTION' : root.type === 'frame' && root.layout === 'none' && (root.children || []).length > 0))
@@ -1660,14 +1687,20 @@ var PenBuilder = (function () {
         var replacedId = old.id
         if (patched) {
           inPlace = true
-        } else if (opts.inPlace !== false && canAdopt(old, made)) {
-          // Ganti isi di tempat: node lama (dan layar di dalam section) tetap dipakai, jadi id dan tautan Figma ke
+        } else if ((opts.inPlace !== false || ctx.guarded(old)) && canAdopt(old, made)) {
+          // Ganti isi di tempat (juga kalau inPlace=false tapi node lama punya comment): node lama (dan layar di dalam section) tetap dipakai, jadi id dan tautan Figma ke
           // section atau layar itu tidak berubah. Hasil bangun baru hanya jadi sumber isi, lalu dibuang.
-          adopt(old, made)
+          adopt(old, made, ctx)
           if (opts.keepName === false) old.name = made.name
           made.remove()
           made = old
           inPlace = true
+        } else if (ctx.guarded(old)) {
+          // Tipe berubah (frame lawan section): id lama tidak bisa dipertahankan, dan node lama punya comment.
+          // Node lama dibiarkan apa adanya; hasil bangun baru dibuang supaya tidak ada kembaran.
+          ctx.commentKept.push({ id: old.id, name: old.name, reason: 'tidak diperbarui: tipe berubah, ganti node akan melepas comment' })
+          made.remove()
+          continue
         } else {
           var idx = old.parent.children.indexOf(old)
           old.parent.insertChild(idx, made)
@@ -1728,8 +1761,9 @@ var PenBuilder = (function () {
     if (removed.length) ctx.warn(removed.length + ' kembaran lama dihapus: ' + removed.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
     if (copies.length) ctx.warn(copies.length + ' salinan buatan orang dibiarkan: ' + copies.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', '))
     if (edited.length) ctx.warn(edited.length + ' hasil impor tidak ditimpa karena isinya sudah diubah di Figma: ' + edited.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', ') + '. Pakai overwriteEdited kalau memang mau ditimpa.')
+    if (ctx.commentKept.length) ctx.warn(ctx.commentKept.length + ' node dengan comment tidak dihapus: ' + ctx.commentKept.map(function (x) { return x.name + ' (' + x.id + ', ' + x.reason + ')' }).join(', '))
     if (notFound.length) ctx.warn(notFound.length + ' node pen dilewati karena belum ada pasangannya di Figma (onlyExisting): ' + notFound.map(function (x) { return x.name + ' (' + x.source + ')' }).join(', '))
-    return { timing: ctx.timing, created: created, notFound: notFound, aborted: aborted, removed: removed, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, reusedNodes: ctx.reused, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+    return { timing: ctx.timing, created: created, notFound: notFound, aborted: aborted, removed: removed, commentKept: ctx.commentKept, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, reusedNodes: ctx.reused, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
   }
 
   // Geseran supaya susunan pen (posisi items) berada di kanan node lain, rata atas.

@@ -312,3 +312,26 @@ test('builder: baselineShift mengunci kotak teks dan menggeser tinggi baris', as
   assert.equal(b.textAutoResize, 'WIDTH_AND_HEIGHT')
   root.remove()
 })
+
+test('builder: node ber-comment tidak dihapus atau diganti node baru saat push', async () => {
+  const opt = { sourceFile: 'komentar.pen' }
+  const byId = (id) => page.findAll((x) => x.id === id)[0]
+  let r = await ctx.PB.build(await payload(), { ...opt, mode: 'new' })
+  const id = r.created[0].id
+  // inPlace=false biasanya membuat node baru (id berubah); node yang punya comment tetap diperbarui di tempat.
+  r = await ctx.PB.build(await payload(), { ...opt, mode: 'update', inPlace: false, protect: [id] })
+  assert.equal(r.created[0].id, id)
+  assert.ok(byId(id))
+  // Kembaran hasil impor: yang punya comment tidak dihapus, dicatat di commentKept.
+  r = await ctx.PB.build(await payload(), { ...opt, mode: 'new' })
+  const dup = r.created[0].id
+  r = await ctx.PB.build(await payload(), { ...opt, mode: 'update', protect: [id, dup] })
+  assert.equal(r.removed.length, 0)
+  assert.equal(r.commentKept.length, 1)
+  assert.equal(r.commentKept[0].reason, 'kembaran lama')
+  assert.ok(byId(id) && byId(dup))
+  // Tanpa comment, kembaran tetap dihapus seperti biasa.
+  r = await ctx.PB.build(await payload(), { ...opt, mode: 'update' })
+  assert.equal(r.removed.length, 1)
+  for (const n of page.children.slice()) if (n._pd.penSource && page.children.includes(n) && (n.id === id || n.id === dup)) n.remove()
+})

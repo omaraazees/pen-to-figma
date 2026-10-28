@@ -41,7 +41,7 @@ Tool yang tersedia untuk Claude:
 | `pen_list` | Daftar node di file `.pen` (id, nama, ukuran). Tidak butuh plugin. |
 | `pen_sync` | Impor hanya layar yang isinya berubah sejak impor terakhir, di tempat. `dryRun` untuk melihat daftarnya dulu. |
 | `pen_fonts` | Cek font yang dipakai node `.pen` dan apakah tersedia di Figma untuk semua orang. Tidak butuh plugin. |
-| `pen_import` | Impor node ke Figma. Mode `new` (ditaruh di kanan isi page, jarak 600, atau di posisi kanvas pen dengan `arrange: "pen"`) atau `replace` (ganti node tertentu atau yang sedang dipilih, posisi dan nama lama dipertahankan), atau `update` (tiap node mencari padanannya sendiri di page lalu diganti di tempat; yang belum ada jadi impor baru; kalau ada kembaran dari impor lama, satu diganti dan sisanya dihapus). |
+| `pen_import` | Impor node ke Figma. Mode `new` (bawaan ditaruh sesuai susunan kanvas pen, mengikuti hasil impor lain dari file yang sama di page; `arrange: "row"` untuk berjajar di kanan isi page, jarak 600; node level atas yang berisi anak jadi Section, juga yang memakai auto layout) atau `replace` (ganti node tertentu atau yang sedang dipilih, posisi dan nama lama dipertahankan), atau `update` (tiap node mencari padanannya sendiri di page lalu diganti di tempat; yang belum ada jadi impor baru; kalau ada kembaran dari impor lama, satu diganti dan sisanya dihapus). Node yang punya comment tidak pernah dihapus (`figmaFile`, lihat "Comment Figma tetap menempel"). |
 | `pen_figma_arrange` | Rapikan: pindahkan hasil impor di page ke posisi yang sama dengan kanvas pen. Kalau page berisi desain lain, susunan otomatis ditaruh di kanannya supaya tidak menimpa. Hanya posisi yang berubah. |
 | `pen_figma_status` | Cek plugin tersambung, file, page, dan pilihan aktif. Dijawab juga saat plugin sibuk (`busy`, aksi yang berjalan, progres). |
 | `pen_figma_check` | Periksa hasil: sidik tata letak tiap layer dan ekspor PNG node Figma, untuk dibandingkan dengan pen. Hanya membaca. |
@@ -80,6 +80,23 @@ Kalau susunan section diatur di Figma dan tautan ke layar harus tetap hidup, kir
 - `dryRun: true` menunjukkan dulu frame Figma mana yang akan diganti untuk tiap layar, tanpa mengubah file.
 - Frame tanpa penanda (dibuat sebelum penanda ada atau lewat alat lain) diganti dengan `mode: "replace"` dan
   `replaceNodeId`. Sesudah itu frame itu berpenanda dan ikut cara di atas.
+
+## Comment Figma tetap menempel
+
+Comment Figma disimpan di level file dan menempel ke id node (biasanya layar atau frame level atas). Plugin tidak
+pernah menghapus comment, tapi kalau node lama dihapus lalu diganti node baru, pin comment lepas dari layarnya.
+
+- Update di tempat (bawaan mode `update` dan `pen_sync`) mempertahankan id layar, jadi comment aman.
+- Sebelum impor, server membaca comment file lewat REST API Figma dan mengirim id node ber-comment ke plugin.
+  Node itu tidak pernah dihapus atau diganti node baru: `inPlace: false` dipaksa di tempat, kembaran dan layar yang
+  sudah tidak ada di pen dibiarkan, dan root yang tipenya berubah (frame lawan section) tidak diperbarui. Semuanya
+  dilaporkan di `commentKept`, hasil cek di `commentCheck`.
+- Kunci file: plugin publik tidak mendapat `figma.fileKey`, jadi isi `figmaFile` (tautan atau kunci file Figma) sekali
+  di `pen_import` atau `pen_sync`. Kuncinya diingat per nama file di `~/.cache/pen-to-figma/file-keys.json`.
+- Token: `FIGMA_TOKEN`, atau Keychain macOS service `figma-pat` (ganti lewat `PEN_TO_FIGMA_KEYCHAIN`). Simpan atau
+  perbarui dengan `~/Developer/bin/figma-token --set`.
+- Kalau comment tidak bisa dicek (kunci belum ada, token kosong atau kedaluwarsa), impor tetap jalan dan
+  `warnings` menyebut alasannya.
 
 ## Impor hanya yang berubah (`pen_sync`)
 
@@ -202,7 +219,8 @@ tampil benar di layarmu, tapi orang lain melihat font hilang. Untuk mencegahnya:
 - Susunan kanvas pen (`arrange: "pen"`, `pen_figma_arrange`) otomatis ditaruh di kanan desain lain di page.
 - Mode `replace` dan `update` mengganti isi di dalam section atau frame lama, bukan nodenya, jadi id node dan tautan
   Figma ke section serta layar di dalamnya tetap hidup. Layar dicocokkan lewat penanda asal; layar baru ditambah,
-  layar yang sudah tidak ada di pen dibuang. `inPlace: false` kembali ke cara lama (node baru, id berubah).
+  layar yang sudah tidak ada di pen dibuang. `inPlace: false` kembali ke cara lama (node baru, id berubah), kecuali
+  untuk node yang punya comment (lihat "Comment Figma tetap menempel").
 - Mode `replace` mengganti tepat satu node yang disebut. Tidak ada tool edit atau hapus bebas.
 
 ## Kalau format .pen atau Figma berubah

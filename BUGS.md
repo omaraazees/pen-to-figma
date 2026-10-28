@@ -334,6 +334,19 @@ Catatan dari putaran yang sama:
 - Letter spacing: pen menghitung jarak sesudah huruf terakhir ke lebar kotak (SPASI HURUF 101 px, Figma 99 px).
   Belum terlihat dampaknya karena teks itu tidak di dalam auto layout yang memeluk isi.
 
+## 20. Push bisa melepas pin comment dari layar
+
+**Dugaan, dari kode; diperbaiki 28 Okt 2026 (build `cb2c0080`), belum diuji di Figma.**
+
+- Comment Figma menempel ke id node. Jalur yang menghapus node lama lalu memasang node baru (`inPlace: false`, mode
+  `replace` tanpa di tempat, root yang tipenya berubah, kembaran yang dihapus, layar yang dibuang karena tidak ada
+  lagi di pen) membuat pin comment lepas dari layarnya. Comment-nya sendiri tidak terhapus.
+- Bukti bahwa jalur bawaan aman: push mode `update` 28 Okt ke section Post-purchase (`39516:2`) mempertahankan id
+  keempat layar, dan lima comment Ruben tetap menempel di `39516:979`, `:2395`, `:2518`, `:2630`.
+- Perbaikan: server membaca comment lewat REST (`server/lib/comments.mjs`) dan mengirim `protect` ke plugin;
+  `Ctx.drop` tidak menghapus node terlindungi dan mencatatnya di `commentKept`.
+- Belum teruji di Figma karena token Figma di Keychain kedaluwarsa (401 "Token has expired").
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:

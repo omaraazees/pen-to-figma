@@ -15,6 +15,7 @@ import { Bridge } from './lib/bridge.mjs'
 import { notInFigma, weightsNotInFigma } from './lib/fonts.mjs'
 import { decodePng, encodePng, comparePixels } from './lib/pixels.mjs'
 import { fontMetrics, baselineShift } from './lib/metrics.mjs'
+import { fileKeyOf, rememberedKey, rememberKey, commentAnchors } from './lib/comments.mjs'
 
 const PORT = Number(process.env.PEN_TO_FIGMA_PORT) || 3056
 const bridge = new Bridge(PORT)
@@ -214,7 +215,7 @@ function mergeResults(parts) {
   for (const p of parts) add(timing, p.timing)
   return {
     ...parts.at(-1),
-    created: cat('created'), removed: cat('removed'), notFound: cat('notFound'), copiesLeft: cat('copiesLeft'),
+    created: cat('created'), removed: cat('removed'), commentKept: cat('commentKept'), notFound: cat('notFound'), copiesLeft: cat('copiesLeft'),
     editedSkipped: cat('editedSkipped'), nodes: sum('nodes'), penNodes: sum('penNodes'), lostNodes: sum('lostNodes'),
     aborted: parts.some((p) => p.aborted), focused: false,
     warnings: [...new Set(cat('warnings'))], timing,
@@ -325,9 +326,12 @@ async function runImport(args, extra) {
         cloneRepeats: args.cloneRepeats,
         cloneCheck: process.env.PEN_TO_FIGMA_CLONECHECK === '0' ? false : undefined,
       }
-      if (args.arrange === 'pen' && opts.mode !== 'replace') {
+      // Node level atas pen: yang baru diimpor dijadikan Section, dan secara bawaan ditaruh sesuai susunan kanvas pen
+      // (geseran diambil dari hasil impor lain dari file yang sama di page itu), bukan di kanan semua isi page.
+      const top = (await listFrames(file)).items
+      opts.topLevel = top.map((n) => String(n.id))
+      if ((args.arrange ?? 'pen') === 'pen' && opts.mode !== 'replace') {
         // Posisi kanvas hanya ada untuk node level atas; node bersarang tetap berjajar di kanan.
-        const top = (await listFrames(file)).items
         opts.positions = Object.fromEntries(
           top.filter((n) => typeof n.x === 'number' && typeof n.y === 'number').map((n) => [n.id, { x: n.x, y: n.y }]),
         )
@@ -338,6 +342,19 @@ async function runImport(args, extra) {
         const st = await bridge.request('status', { fresh: true }, { timeoutMs: 10000 })
         const stale = await staleNote(st.build ?? null)
         if (stale) throw new Error(stale + ' Pilihan dryRun dan onlyExisting butuh plugin versi terbaru.')
+      }
+      // Node Figma yang punya comment tidak boleh dihapus atau diganti node baru, karena pin comment menempel ke id node.
+      // Plugin tidak bisa membaca comment, jadi daftar id-nya diambil server lewat REST API.
+      let commentCheck = { checked: false, reason: 'uji coba (dryRun)' }
+      if (!args.dryRun) {
+        const st = await bridge.request('status', { fresh: true }, { timeoutMs: 10000 }).catch(() => ({}))
+        const given = fileKeyOf(args.figmaFile)
+        if (args.figmaFile && !given) throw new Error('figmaFile bukan tautan atau kunci file Figma yang dikenali.')
+        if (given) await rememberKey(st.file, given).catch(() => {})
+        const key = given ?? st.fileKey ?? (await rememberedKey(st.file))
+        const ca = await commentAnchors(key)
+        commentCheck = ca.checked ? { checked: true, comments: ca.comments, protectedNodes: ca.ids.length } : { checked: false, reason: ca.reason }
+        if (ca.checked) opts.protect = ca.ids
       }
       if (opts.mode === 'replace' && !opts.replaceNodeId && !opts.replaceSelection) {
         throw new Error('Mode replace butuh replaceNodeId atau replaceSelection=true.')
@@ -384,6 +401,9 @@ async function runImport(args, extra) {
       if (ic.failed.length) warnings.push(`Ikon gagal diambil: ${ic.failed.join(', ')}`)
       if (im.failed.length) warnings.push(`Gambar tidak terbaca: ${im.failed.map((u) => path.basename(u)).join(', ')}`)
       warnings.push(...(result.warnings ?? []))
+      if (!commentCheck.checked && !args.dryRun) {
+        warnings.push(`Comment Figma tidak dicek: ${commentCheck.reason}. Update di tempat tetap mempertahankan id layar (comment aman); yang bisa melepas comment hanya penggantian node (tipe berubah, inPlace=false, mode replace, atau layar yang dihapus dari pen).`)
+      }
       const stale = await staleNote(result.build ?? null)
       if (stale) warnings.unshift(stale)
       if (fontInfo.warning) warnings.unshift(fontInfo.warning)
@@ -395,6 +415,8 @@ async function runImport(args, extra) {
         created: result.created,
         aborted: result.aborted ?? false,
         removed: result.removed ?? [],
+        commentCheck,
+        commentKept: result.commentKept ?? [],
         notFound: result.notFound ?? [],
         copiesLeft: result.copiesLeft ?? [],
         editedSkipped: result.editedSkipped ?? [],
@@ -417,7 +439,7 @@ server.registerTool(
       'Mengimpor satu atau beberapa node dari file .pen ke file Figma yang sedang terbuka (lewat plugin Pen to Figma).',
       'Untuk desain yang sudah ada di Figma, pakai mode "update": hanya layer yang berubah yang dibangun ulang dan id tetap. Node id boleh node mana pun, termasuk bagian kecil di dalam layar (misalnya satu section review); impor bagian terkecil yang diminta, jangan root-nya. Untuk "semua perubahan terbaru" tanpa node id, pakai pen_sync.',
       'Library imports (alias seperti H:), komponen dan override, variabel, tema, ikon, dan gambar diselesaikan otomatis.',
-      'Mode "new": hasil ditaruh di kanan semua isi page dengan jarak 600 px, atau di posisi kanvas pen kalau arrange="pen". Root frame tanpa layout yang berisi anak dijadikan Section (asSection).',
+      'Mode "new": node level atas ditaruh sesuai susunan kanvas pen (bawaan arrange="pen"; geseran diambil dari hasil impor lain dari file yang sama di page itu), atau berjajar di kanan semua isi page kalau arrange="row". Node level atas pen yang berisi anak dijadikan Section, juga yang memakai auto layout (asSection=false untuk frame).',
       'Mode "replace": mengganti satu node Figma (replaceNodeId, atau replaceSelection=true untuk node yang sedang dipilih) di posisi dan urutan yang sama; nama lama dipertahankan kecuali keepName=false.',
       'Mode "update": tiap node dicari padanannya di page lewat penanda asal yang dipasang plugin ini saat impor (desain lain tidak pernah disentuh; salinan buatan orang dikenali dan dibiarkan; hasil impor yang isinya sudah diubah orang dilewati kecuali overwriteEdited=true; nama hanya dipakai kalau matchByName=true) lalu diganti di tempat; yang belum ada diimpor sebagai baru; kalau hasil impor asli untuk node yang sama lebih dari satu, satu diganti dan sisanya dihapus, kecuali duplicates="skip". Bisa banyak node sekaligus.',
       'Nama layer tidak pernah diberi tambahan "pen.dev" atau nama tool.',
@@ -429,7 +451,7 @@ server.registerTool(
       replaceNodeId: z.string().optional().describe('Id node Figma yang diganti (mode replace)'),
       replaceSelection: z.boolean().optional().describe('Ganti node yang sedang dipilih di Figma'),
       pageId: z.string().optional().describe('Id page Figma tujuan; default page yang sedang terbuka'),
-      asSection: z.boolean().optional().describe('Paksa root jadi Section (true) atau Frame (false); default otomatis'),
+      asSection: z.boolean().optional().describe('Paksa root jadi Section (true) atau Frame (false); default: node level atas pen jadi Section'),
       sectionLevels: z.number().int().min(0).max(4).optional().describe('Mode new: jadikan root Section (1), juga frame anaknya jadi Section bersarang (2), dan seterusnya. Posisi tetap dihitung auto layout pen. Untuk frame penata kanvas (halaman, baris layar). Update pada hasil yang sudah jadi section mengikuti strukturnya sendiri; hasil impor lama berupa frame tidak diubah supaya id tetap'),
       keepName: z.boolean().optional().describe('Mode replace: pakai nama node lama (default true)'),
       fallbackFamily: z.string().optional().describe('Font pengganti kalau font pen tidak terpasang (default Inter)'),
@@ -443,7 +465,8 @@ server.registerTool(
       focus: z.boolean().optional().describe('Geser layar Figma ke hasil impor. Default otomatis: hanya kalau hasilnya sampai 3000 layer. Pakai false untuk impor beruntun'),
       overwriteEdited: z.boolean().optional().describe('Mode update: tetap timpa hasil impor yang isinya sudah diubah orang di Figma (jumlah layer atau teks berbeda dari saat diimpor). Default false: dilewati dan dilaporkan di editedSkipped'),
       matchByName: z.boolean().optional().describe('Mode update: ikut cocokkan node tanpa penanda lewat nama yang persis sama (untuk section lama atau buatan alat lain). Default false: hanya node buatan plugin ini yang disentuh'),
-      arrange: z.enum(['row', 'pen']).optional().describe('Mode new: "row" (default) berjajar di kanan isi page, "pen" memakai posisi kanvas pen'),
+      arrange: z.enum(['row', 'pen']).optional().describe('Mode new: "pen" (default) memakai posisi kanvas pen, "row" berjajar di kanan isi page'),
+      figmaFile: z.string().optional().describe('Tautan atau kunci file Figma yang terbuka, untuk membaca comment supaya node ber-comment tidak dihapus. Cukup sekali per file: kuncinya diingat per nama file'),
     },
   },
   async (args, extra) => {
@@ -475,6 +498,7 @@ server.registerTool(
       assumeCurrent: z.boolean().optional().describe('Frame tanpa sidik dianggap sudah sesuai pen: sidiknya dicatat, tidak diimpor'),
       patch: z.boolean().optional().describe('Di dalam layar yang berubah, hanya bagian yang berubah yang dibangun ulang (id lain tetap). Default true'),
       overwriteEdited: z.boolean().optional().describe('Tetap timpa layar yang isinya sudah diubah orang di Figma'),
+      figmaFile: z.string().optional().describe('Tautan atau kunci file Figma yang terbuka, untuk membaca comment supaya node ber-comment tidak dihapus. Cukup sekali per file'),
       fontMap: z.record(z.string()).optional().describe('Ganti keluarga font saat impor, sama seperti di pen_import'),
     },
   },
@@ -555,7 +579,7 @@ server.registerTool(
       if (out.changed.length) {
         imported = await runImport({
           file: args.file, nodeIds: out.changed.map((c) => c.id), mode: 'update', onlyExisting: true, focus: false, patch: args.patch,
-          overwriteEdited: args.overwriteEdited, fontMap: args.fontMap,
+          overwriteEdited: args.overwriteEdited, fontMap: args.fontMap, figmaFile: args.figmaFile,
         }, extra)
       }
       // Root yang semua layarnya kini sesuai: catat sidik root supaya sinkron berikutnya bisa melewatinya sekaligus.
@@ -570,7 +594,7 @@ server.registerTool(
       if (rootStamp.length) await bridge.request('stamp', { items: rootStamp }, { timeoutMs: LONG_TIMEOUT })
       return text({
         ...out,
-        imported: imported ? { created: imported.created.length, figmaNodesCreated: imported.figmaNodesCreated, reusedLayers: imported.timing?.inPlugin?.reusedLayers ?? 0, patched: imported.created.filter((c) => c.patched).length, seconds: Math.round((imported.timing?.total ?? 0) / 100) / 10, notFound: imported.notFound, editedSkipped: imported.editedSkipped } : null,
+        imported: imported ? { created: imported.created.length, figmaNodesCreated: imported.figmaNodesCreated, reusedLayers: imported.timing?.inPlugin?.reusedLayers ?? 0, patched: imported.created.filter((c) => c.patched).length, commentCheck: imported.commentCheck, commentKept: imported.commentKept, seconds: Math.round((imported.timing?.total ?? 0) / 100) / 10, notFound: imported.notFound, editedSkipped: imported.editedSkipped } : null,
         warnings: imported?.warnings ?? [],
         page: look.page,
       })
