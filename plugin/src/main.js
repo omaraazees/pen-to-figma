@@ -1,6 +1,6 @@
 // Sisi sandbox plugin: menerima perintah dari UI (yang tersambung ke server MCP lewat websocket)
 // lalu menjalankan PenBuilder. Digabung dengan builder.js oleh build.mjs menjadi code.js.
-figma.showUI(__html__, { width: 170, height: 36, themeColors: true, title: 'Pen to Figma' })
+figma.showUI(__html__, { width: 264, height: 132, themeColors: true, title: 'Pen to Figma' })
 
 function info() {
   var sel = figma.currentPage.selection.map(function (n) { return { id: n.id, name: n.name, type: n.type } })
@@ -49,6 +49,8 @@ var queue = Promise.resolve()
 figma.ui.onmessage = function (msg) {
   if (!msg || !msg.type) return
   if (msg.type === 'ui-ready') { post({ type: 'info', info: info() }); return }
+  // Panel mengukur tingginya sendiri (pesan galat, bilah progres); lebar tetap.
+  if (msg.type === 'ui-size') { figma.ui.resize(264, Math.max(80, Math.min(240, Math.round(msg.height)))); return }
   if (msg.type === 'request') {
     // Status dan cek gambar dijawab langsung, tidak ikut antre di belakang impor.
     if (msg.action === 'status' || msg.action === 'cachedImages') { handle(msg); return }

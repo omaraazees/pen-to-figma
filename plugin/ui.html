@@ -3,34 +3,88 @@
 <head>
 <meta charset="utf-8" />
 <style>
+  /* Warna dari tema Figma (themeColors), dengan cadangan untuk pratinjau di peramban. */
   :root {
     color-scheme: light dark;
     --bg: var(--figma-color-bg, #ffffff);
+    --card: var(--figma-color-bg-secondary, #f5f5f5);
+    --line: var(--figma-color-border, #e6e6e6);
     --text: var(--figma-color-text, #1e1e1e);
-    --accent: #9a9a9a;
+    --muted: var(--figma-color-text-secondary, #757575);
+    --faint: var(--figma-color-text-tertiary, #b3b3b3);
+    --ok: var(--figma-color-icon-success, #14ae5c);
+    --busy: var(--figma-color-icon-warning, #f5a20a);
+    --bad: var(--figma-color-icon-danger, #f24822);
+    --accent: var(--faint);
   }
-  body[data-state="on"] { --accent: #14ae5c; }
-  body[data-state="busy"] { --accent: #ff8c00; }
-  body[data-state="error"] { --accent: #f24822; }
+  body[data-state="on"] { --accent: var(--ok); }
+  body[data-state="busy"] { --accent: var(--busy); }
+  body[data-state="error"] { --accent: var(--bad); }
   * { box-sizing: border-box; }
-  html, body { height: 100%; }
   body {
-    margin: 0; overflow: hidden; background: var(--bg); color: var(--text);
-    font: 11px/1.45 Inter, -apple-system, system-ui, sans-serif;
-    display: grid; place-items: center;
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 11px/16px Inter, -apple-system, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
 
-  /* Panel sengaja tanpa animasi apa pun: satu titik berwarna dan satu baris teks. Selama impor, Figma sibuk membuat
-     ribuan node, jadi panel tidak boleh ikut memakai waktu render. */
-  .pill {
-    display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
-    font-weight: 500; font-size: 11px; font-variant-numeric: tabular-nums;
+  /* Tanpa animasi yang terus berjalan: selama impor Figma sibuk membuat ribuan node, jadi panel hanya berubah saat
+     ada kabar baru (status, progres per 200 layer, ganti page). */
+  .wrap { padding: 12px 12px 12px; }
+  .head { display: flex; align-items: center; gap: 8px; }
+  .dot {
+    flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
   }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .title { font-size: 12px; font-weight: 600; letter-spacing: -0.005em; flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+  .build { font: 500 10px/16px "SF Mono", ui-monospace, Menlo, monospace; color: var(--faint); }
+  .sub {
+    margin: 2px 0 0 16px; color: var(--muted); font-variant-numeric: tabular-nums;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  body[data-state="error"] .sub { color: var(--bad); }
+
+  .bar { margin: 10px 0 0; height: 3px; border-radius: 3px; background: var(--card); overflow: hidden; display: none; }
+  body[data-state="busy"] .bar { display: block; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--busy); transition: width .25s ease-out; }
+  .bar.unknown i { width: 100%; opacity: .35; }
+
+  .page {
+    margin-top: 12px; padding: 10px 10px 10px 12px; border-radius: 8px; background: var(--card);
+    display: grid; grid-template-columns: 16px 1fr; column-gap: 8px; align-items: start;
+  }
+  .page svg { margin-top: 1px; color: var(--muted); }
+  .eyebrow {
+    display: flex; justify-content: space-between; gap: 8px;
+    font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint);
+  }
+  .eyebrow b { font-weight: 500; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+  .pname { font-size: 12px; font-weight: 500; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note { margin-top: 4px; color: var(--muted); }
+  body[data-state="busy"] .note { color: var(--text); }
+  body[data-state="busy"] .note::before {
+    content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%;
+    background: var(--busy); vertical-align: middle;
+  }
 </style>
 </head>
 <body data-state="off">
-<span class="pill" id="pill" role="status"><span class="dot"></span><span id="pillText">Belum tersambung</span></span>
+<div class="wrap" id="wrap">
+  <div class="head" role="status" aria-live="polite">
+    <span class="dot"></span>
+    <span class="title" id="title">Belum tersambung</span>
+    <span class="build" id="build"></span>
+  </div>
+  <div class="sub" id="sub">Menunggu server MCP pen-to-figma di komputer ini.</div>
+  <div class="bar" id="bar"><i id="barFill"></i></div>
+  <div class="page">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 2.5h4.8L12 5.2v8.3H4.5z" stroke="currentColor" stroke-linejoin="round"/><path d="M9 2.5v3h3" stroke="currentColor" stroke-linejoin="round"/></svg>
+    <div>
+      <div class="eyebrow"><span id="pageLabel">Page aktif</span><b id="pageCount"></b></div>
+      <div class="pname" id="pageName">Belum terbaca</div>
+      <div class="note" id="note">Plugin hanya bekerja di page yang sedang terbuka.</div>
+    </div>
+  </div>
+</div>
 
 <script>
 var PORT = 3056
@@ -40,17 +94,44 @@ var state = 'off'          // off | on | busy | error
 var $ = function (id) { return document.getElementById(id) }
 
 // ── Status ──────────────────────────────────────────────────────────────────
-// Panel sengaja hanya menampilkan satu status. Rincian impor (layer, peringatan, galat) dibaca Claude dari hasil tool.
-var LABEL = { on: 'Tersambung', busy: 'Mengimpor', error: 'Gagal', off: 'Belum tersambung' }
-var ACTION_LABEL = { import: 'Mengimpor', arrange: 'Merapikan', focus: 'Menuju layer', lookup: 'Membandingkan', stamp: 'Mencatat', stampKeys: 'Mencatat', export: 'Mengekspor', signature: 'Memeriksa' }
-// Permintaan yang sudah dikirim ke sandbox dan belum dijawab: id -> { action, started, total, done }
+// Panel menampilkan status, progres, dan page tempat plugin bekerja. Rincian impor (layer, peringatan, galat) tetap
+// dibaca Claude dari hasil tool.
+var LABEL = { on: 'Siap', busy: 'Bekerja', error: 'Gagal', off: 'Belum tersambung' }
+var SUB = { on: 'Tersambung ke Claude Code. Menunggu perintah.', off: 'Menunggu server MCP pen-to-figma di komputer ini.' }
+var ACTION_LABEL = { import: 'Mengimpor', arrange: 'Merapikan', focus: 'Menuju layer', lookup: 'Membandingkan', stamp: 'Mencatat sidik', stampKeys: 'Mencatat sidik', export: 'Mengekspor PNG', signature: 'Memeriksa', cachedImages: 'Mengecek gambar' }
+// Permintaan yang sudah dikirim ke sandbox dan belum dijawab: id -> { action, started, total, done, pageId }
 var inflight = {}
 var order = []
+var fmt = function (n) { return Number(n).toLocaleString('id-ID') }
+function text(id, v) { var el = $(id); if (el.textContent !== v) el.textContent = v }
 function setState(s, detail) {
   state = s
   document.body.dataset.state = s
-  $('pillText').textContent = LABEL[s]
-  $('pill').title = detail || ''
+  text('title', LABEL[s])
+  text('sub', s === 'error' ? (detail || 'Terjadi kesalahan.') : SUB[s] || '')
+  $('sub').title = detail || ''
+  paintPage()
+  fit()
+}
+
+// Page tempat plugin bekerja. Saat impor ke page lain (pageId), yang ditampilkan page tujuan itu.
+function pageById(id) {
+  var list = (lastInfo && lastInfo.pages) || []
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) return { page: list[i], index: i }
+  return null
+}
+function paintPage() {
+  if (!lastInfo) return
+  var first = order.length ? inflight[order[0]] : null
+  var target = first && first.pageId ? pageById(first.pageId) : null
+  var cur = target || pageById(lastInfo.page.id) || { page: lastInfo.page, index: -1 }
+  var total = (lastInfo.pages || []).length
+  text('pageLabel', target && target.page.id !== lastInfo.page.id ? 'Page tujuan' : 'Page aktif')
+  text('pageCount', cur.index >= 0 && total > 1 ? (cur.index + 1) + ' dari ' + total : '')
+  text('pageName', cur.page.name || 'Tanpa nama')
+  $('pageName').title = cur.page.name || ''
+  text('note', state === 'busy' ? 'Jangan pindah page sampai selesai.' : 'Plugin hanya bekerja di page yang sedang terbuka.')
+  text('build', lastInfo.build || '')
 }
 
 function countNodes(nodes) {
@@ -60,7 +141,11 @@ function countNodes(nodes) {
 }
 
 function track(msg) {
-  inflight[msg.id] = { action: msg.action, started: Date.now(), total: msg.action === 'import' ? countNodes(msg.payload.roots || []) : 0, done: 0 }
+  inflight[msg.id] = {
+    action: msg.action, started: Date.now(), done: 0,
+    total: msg.action === 'import' ? countNodes(msg.payload.roots || []) : 0,
+    pageId: msg.opts && msg.opts.pageId || null,
+  }
   order.push(msg.id)
   paint()
 }
@@ -72,9 +157,15 @@ function paint() {
   var first = order.length ? inflight[order[0]] : null
   if (!first) return
   if (state !== 'busy') setState('busy')
-  var text = ACTION_LABEL[first.action] || 'Bekerja'
-  if (first.total) text += ' ' + Math.min(99, Math.round((first.done / Math.max(1, first.total)) * 100)) + '%'
-  if ($('pillText').textContent !== text) $('pillText').textContent = text
+  var label = ACTION_LABEL[first.action] || 'Bekerja'
+  var pct = first.total ? Math.min(99, Math.round((first.done / Math.max(1, first.total)) * 100)) : null
+  text('title', pct === null ? label : label + ' ' + pct + '%')
+  var more = order.length > 1 ? ' · ' + (order.length - 1) + ' antre' : ''
+  text('sub', (first.total ? fmt(first.done) + ' dari ' + fmt(first.total) + ' layer' : 'Sedang berjalan di Figma') + more)
+  $('bar').className = pct === null ? 'bar unknown' : 'bar'
+  $('barFill').style.width = pct === null ? '' : Math.max(2, pct) + '%'
+  paintPage()
+  fit()
 }
 function progress(id, n) {
   if (!inflight[id]) return
@@ -88,8 +179,15 @@ function finish(msg) {
     setState(ws && ws.readyState === 1 ? 'on' : 'off')
   } else {
     setState('error', msg.error || 'Terjadi kesalahan.')
-    setTimeout(function () { if (state === 'error') setState(ws && ws.readyState === 1 ? 'on' : 'off') }, 4000)
+    setTimeout(function () { if (state === 'error') setState(ws && ws.readyState === 1 ? 'on' : 'off') }, 6000)
   }
+}
+
+// Tinggi jendela plugin mengikuti isi (pesan galat dua baris, bilah progres).
+var lastH = 0
+function fit() {
+  var h = Math.ceil($('wrap').getBoundingClientRect().height)
+  if (h && h !== lastH) { lastH = h; toSandbox({ type: 'ui-size', height: h }) }
 }
 
 // Status dijawab dari panel ini, bukan dari sandbox. Sandbox berbagi thread dengan Figma, jadi selama impor atau
@@ -152,7 +250,7 @@ function connect() {
 window.onmessage = function (ev) {
   var msg = ev.data && ev.data.pluginMessage
   if (!msg) return
-  if (msg.type === 'info') { lastInfo = msg.info; send({ type: 'info', info: msg.info }); return }
+  if (msg.type === 'info') { lastInfo = msg.info; paintPage(); fit(); send({ type: 'info', info: msg.info }); return }
   if (msg.type === 'progress') { progress(msg.id, msg.nodes); send(msg); return }
   if (msg.type === 'response') {
     if (String(msg.id).indexOf('ui-') === 0) return
