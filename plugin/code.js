@@ -1,5 +1,5 @@
 // BERKAS HASIL GABUNGAN. Edit builder.js atau src/main.js, lalu jalankan: node plugin/build.mjs
-var PEN_BUILD = 'cb2c0080'
+var PEN_BUILD = '8384626f'
 // Pen to Figma: membangun node Figma dari pohon .pen yang sudah dinormalisasi server.
 // Berkas ini dipakai dua cara: digabung ke code.js (plugin) dan dijalankan langsung lewat
 // use_figma untuk pengujian. Jangan memakai API yang tidak ada di sandbox plugin.
@@ -690,7 +690,9 @@ var PenBuilder = (function () {
       }
       var nw = ws.kind === 'fixed' ? ws.value : ws.kind === 'fit' ? (bw !== null ? bw : initialDim(ws, node.width)) : initialDim(ws, node.width)
       var nh = hs.kind === 'fixed' ? hs.value : hs.kind === 'fit' ? (bh !== null ? bh : initialDim(hs, node.height)) : initialDim(hs, node.height)
-      node.resize(Math.max(0.01, nw), Math.max(0.01, nh))
+      // Tanpa constraints: pen tidak punya constraints, posisi anak sudah final. resize() biasa ikut menskala anak
+      // ber-constraint SCALE (vector dari SVG), jadi ikon path mengecil (butir 21).
+      node.resizeWithoutConstraints(Math.max(0.01, nw), Math.max(0.01, nh))
       return
     }
     var setAxis = function (s, prop) {
@@ -973,7 +975,8 @@ var PenBuilder = (function () {
     var kids = made.children.slice()
     for (var j = 0; j < kids.length; j++) old.appendChild(kids[j])
     copyProps(old, made, LOOK_PROPS)
-    try { old.resize(Math.max(0.01, made.width), Math.max(0.01, made.height)) } catch (e) {}
+    // Butir 21: tanpa constraints, anak baru sudah di posisi dan ukuran pen.
+    try { old.resizeWithoutConstraints(Math.max(0.01, made.width), Math.max(0.01, made.height)) } catch (e) {}
     copyProps(old, made, LAYOUT_PROPS)
     copyProps(old, made, CHILD_PROPS)
   }
@@ -1090,7 +1093,9 @@ var PenBuilder = (function () {
     copyProps(old, made, LOOK_PROPS)
     copyProps(old, made, OWN_LAYOUT_PROPS)
     await patchChildren(old, pn.children || [], hasLayout(pn), ctx)
-    try { old.resize(Math.max(0.01, made.width), Math.max(0.01, made.height)) } catch (e) {}
+    // Butir 21: frame lama bisa beda ukuran (dicocokkan lewat nama atau urutan). resize() biasa menskala anak
+    // ber-constraint SCALE yang baru dibangun di dalamnya; contoh nyata: kaca pembesar 16 px jadi 0,9 x 1,5 px.
+    try { old.resizeWithoutConstraints(Math.max(0.01, made.width), Math.max(0.01, made.height)) } catch (e) {}
     copyProps(old, made, ['primaryAxisSizingMode', 'counterAxisSizingMode'])
     copyProps(old, made, CHILD_PROPS)
     if (!(parentAuto && pn.layoutPosition !== 'absolute')) { old.x = made.x; old.y = made.y }

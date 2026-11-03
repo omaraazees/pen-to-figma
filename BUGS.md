@@ -347,6 +347,27 @@ Catatan dari putaran yang sama:
   `Ctx.drop` tidak menghapus node terlindungi dan mencatatnya di `commentKept`.
 - Belum teruji di Figma karena token Figma di Keychain kedaluwarsa (401 "Token has expired").
 
+
+## 21. Ikon path menciut di frame yang dipakai ulang saat update
+
+**Ditemukan 3 Nov 2026 di file Resumedone (Upsell webfunnel Version 1), diperbaiki di `plugin/builder.js`.**
+
+- Gejala: kaca pembesar `Phosphor / Regular / MagnifyingGlass` (frame 20 px berisi `path` 16,27 px) jadi
+  0,87 x 1,47 px di Figma setelah `pen_import` mode update. Node pen-nya baru; frame lama yang dicocokkan lewat
+  nama atau urutan punya ukuran lain.
+- Sebab: `patchFrame` membangun anak di dalam frame lama, lalu `old.resize()` ke ukuran baru. Vector dari
+  `createNodeFromSvg` ber-constraint SCALE, jadi ikut diskala. Pola sama ada di `adoptFrame` dan di
+  `applyFrameSizing` untuk frame tanpa layout dengan ukuran fit (ukuran sementara 100 lalu diubah).
+- Perbaikan: ketiganya pakai `resizeWithoutConstraints`. Pen tidak punya constraints, posisi anak sudah final.
+- `OUTPUT_REV` tidak dinaikkan: layer yang sudah rusak tidak terdeteksi lewat kunci, dan menaikkan revisi membangun
+  ulang semua layer. Layer rusak yang sudah ada diperbaiki per kasus (4 ikon di Version 1 sudah dikembalikan ke
+  ukuran pen).
+- Uji mekanisme 3 Nov 2026 di file draf `pen-to-figma uji butir 21` lewat Plugin API, dengan path dan urutan langkah
+  yang sama dengan builder: frame lama 374 x 222 lalu `resize(20, 20)` menghasilkan ikon 0,87 x 1,47 px di 0,1 / 0,17
+  (persis yang terjadi di file Resumedone); `resizeWithoutConstraints` tetap 16,27 px di 1,85 / 1,86. Kasus frame fit
+  tanpa layout (ukuran sementara 100) juga rusak di cara lama (2,95 px) dan benar di cara baru, jadi mode `new` ikut
+  kena kalau frame pembungkus ikon tidak punya ukuran tetap.
+- Belum diuji ujung ke ujung lewat plugin di file uji (plugin harus dibuka di file itu).
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:
