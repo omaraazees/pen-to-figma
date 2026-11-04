@@ -336,6 +336,7 @@ var PenBuilder = (function () {
     this.patched = 0
     this.timing = {}
     this.iconTemplates = {}
+    this.widened = {}
     this.fontUse = {}
     this.existing = null
     this.fontBook = null
@@ -632,6 +633,9 @@ var PenBuilder = (function () {
     if (!inFlow) {
       node.x = Number(pn.x) || 0
       node.y = Number(pn.y) || 0
+      var wide = t === 'text' ? ctx.widened[node.id] : 0
+      if (wide && pn.textAlign === 'center') node.x -= wide / 2
+      else if (wide && pn.textAlign === 'right') node.x -= wide
     }
     if (pn.rotation) node.rotation = Number(pn.rotation) || 0
     applyFlip(node, pn, ctx)
@@ -781,6 +785,18 @@ var PenBuilder = (function () {
     }
     var fw = initialDim(w, node.width)
     var fh = initialDim(h, node.height)
+    // Butir 22: lebar kotak teks berasal dari ukuran huruf pen. Huruf di Figma bisa sedikit lebih lebar (Lato 9 px:
+    // "Portfolio:" 34,2 px di pen, sekitar 34,6 di Figma), jadi teks yang satu baris di pen terlipat. Kalau kotak pen
+    // setinggi satu baris dan teksnya lebih lebar dari kotak, kotak dilebarkan secukupnya; geser x untuk teks rata
+    // tengah atau kanan diatur createNode lewat ctx.widened.
+    if (!(w && w.kind === 'fill') && node.characters && node.characters.indexOf('\n') < 0) {
+      node.textAutoResize = 'WIDTH_AND_HEIGHT'
+      var nw = node.width, nh = node.height
+      if (fh < nh * 1.5 && nw > fw + 0.01) {
+        ctx.widened[node.id] = nw - fw
+        fw = nw
+      }
+    }
     node.resize(Math.max(1, fw), Math.max(1, fh))
     if (growth === 'fixed-width') node.textAutoResize = 'HEIGHT'
     else node.textAutoResize = 'NONE'
@@ -1093,6 +1109,12 @@ var PenBuilder = (function () {
     await patchChildren(old, pn.children || [], hasLayout(pn), ctx)
     // Butir 21: frame lama bisa beda ukuran (dicocokkan lewat nama atau urutan). resize() biasa menskala anak
     // ber-constraint SCALE yang baru dibangun di dalamnya; contoh nyata: kaca pembesar 16 px jadi 0,9 x 1,5 px.
+    // Butir 22: resizeWithoutConstraints diabaikan pada frame auto layout yang masih HUG, lalu mode ukuran dari made
+    // membekukan ukuran salah (sidebar CV 694 px, di pen 840). Mode dibuat FIXED dulu, mode asli disalin sesudahnya.
+    if ('primaryAxisSizingMode' in old && old.layoutMode !== 'NONE') {
+      old.primaryAxisSizingMode = 'FIXED'
+      old.counterAxisSizingMode = 'FIXED'
+    }
     try { old.resizeWithoutConstraints(Math.max(0.01, made.width), Math.max(0.01, made.height)) } catch (e) {}
     copyProps(old, made, ['primaryAxisSizingMode', 'counterAxisSizingMode'])
     copyProps(old, made, CHILD_PROPS)
@@ -1723,6 +1745,7 @@ var PenBuilder = (function () {
         made.y = top
         cursorX += made.width + gap
       }
+      ctx.fillSplits = (ctx.fillSplits || 0) + evenFills(made)
       if (!subtree) {
         markSource(made, root.id, opts.sourceFile)
         stampFingerprint(made)
@@ -1752,6 +1775,7 @@ var PenBuilder = (function () {
     ctx.timing.reusedLayers = ctx.reused
     ctx.timing.patchedFrames = ctx.patched
     ctx.timing.cloneRejected = ctx.cloneRejected || 0
+    ctx.timing.fillSplits = ctx.fillSplits || 0
     dropTemplates(ctx)
     var missingFonts = Object.keys(ctx.fontBook.missing)
     if (missingFonts.length) ctx.warn('Font tidak terpasang, diganti ' + ctx.fontBook.fallbackFamily + ': ' + missingFonts.join(', '))
@@ -1769,6 +1793,45 @@ var PenBuilder = (function () {
     if (ctx.commentKept.length) ctx.warn(ctx.commentKept.length + ' node dengan comment tidak dihapus: ' + ctx.commentKept.map(function (x) { return x.name + ' (' + x.id + ', ' + x.reason + ')' }).join(', '))
     if (notFound.length) ctx.warn(notFound.length + ' node pen dilewati karena belum ada pasangannya di Figma (onlyExisting): ' + notFound.map(function (x) { return x.name + ' (' + x.source + ')' }).join(', '))
     return { timing: ctx.timing, created: created, notFound: notFound, aborted: aborted, removed: removed, commentKept: ctx.commentKept, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, reusedNodes: ctx.reused, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+  }
+
+  // Butir 22: pen membagi ruang sisa rata ke anak fill_container. Figma menyisihkan padding tiap anak FILL dulu, baru
+  // membagi sisanya: panel ber-padding 32 jadi 752 px dan tetangganya 688, di pen keduanya 720. Kalau hasil Figma
+  // menyimpang dari bagian rata, tiap anak FILL diberi ukuran minimum sebesar bagian itu: tetap FILL, ukurannya sama
+  // dengan pen. Ditelusuri dari atas ke bawah karena ukuran anak bergantung pada induknya. Hasil: jumlah induk yang
+  // disamakan.
+  function evenFills(root) {
+    var fixed = 0
+    var queue = [root]
+    for (var q = 0; q < queue.length; q++) {
+      var n = queue[q]
+      if (!('children' in n) || n.type === 'INSTANCE') continue
+      if ((n.type === 'FRAME' || n.type === 'COMPONENT') && n.layoutMode && n.layoutMode !== 'NONE' && evenFillSplit(n)) fixed++
+      for (var i = 0; i < n.children.length; i++) queue.push(n.children[i])
+    }
+    return fixed
+  }
+  function evenFillSplit(n) {
+    if (n.layoutWrap === 'WRAP' || n.primaryAxisSizingMode !== 'FIXED' || n.primaryAxisAlignItems === 'SPACE_BETWEEN') return false
+    var horiz = n.layoutMode === 'HORIZONTAL'
+    var dim = horiz ? 'width' : 'height', min = horiz ? 'minWidth' : 'minHeight', sizing = horiz ? 'layoutSizingHorizontal' : 'layoutSizingVertical'
+    var flow = [], fills = [], taken = 0
+    for (var i = 0; i < n.children.length; i++) {
+      var k = n.children[i]
+      if (!k.visible || k.layoutPositioning === 'ABSOLUTE') continue
+      flow.push(k)
+      if (k[sizing] === 'FILL') fills.push(k)
+      else taken += k[dim]
+    }
+    if (fills.length < 2) return false
+    var inner = n[dim] - (horiz ? n.paddingLeft + n.paddingRight : n.paddingTop + n.paddingBottom)
+    var share = (inner - n.itemSpacing * (flow.length - 1) - taken) / fills.length
+    if (!(share > 0)) return false
+    var off = false
+    for (var f = 0; f < fills.length; f++) if (Math.abs(fills[f][dim] - share) > 0.5) off = true
+    if (!off) return false
+    for (var g = 0; g < fills.length; g++) if (min in fills[g]) try { fills[g][min] = share } catch (e) {}
+    return true
   }
 
   // Geseran supaya susunan pen (posisi items) berada di kanan node lain, rata atas.

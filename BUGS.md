@@ -368,6 +368,34 @@ Catatan dari putaran yang sama:
   tanpa layout (ukuran sementara 100) juga rusak di cara lama (2,95 px) dan benar di cara baru, jadi mode `new` ikut
   kena kalau frame pembungkus ikon tidak punya ukuran tetap.
 - Belum diuji ujung ke ujung lewat plugin di file uji (plugin harus dibuka di file itu).
+
+## 22. Panel FILL tidak terbagi rata, sidebar berhenti di tengah, label terlipat
+
+**Ditemukan 4 Nov 2026 di impor ATS Match Report (Feature ATS, page ATS Match Report), diperbaiki di build
+`0043788e`.** Sesi ATS membetulkan ketiganya langsung di Figma; plugin belum.
+
+- **Lebar FILL.** Layar 1440 berisi `content` (padding 32) dan `bg`, keduanya fill_container. Pen: 720 dan 720.
+  Figma: 752 dan 688. Kartu grid juga: Skills 351 dan Spacer 325, di pen 322 dan 322. Sebab: Figma menyisihkan
+  padding (dan stroke) tiap anak FILL dulu, baru membagi sisanya; pen membagi rata. Terbukti di file uji: dua anak
+  FILL dengan padding 32 dan 0 di baris 1440 jadi 752/688. Perbaikan: `evenFills` sesudah tiap root dibangun atau
+  diperbarui, dari atas ke bawah. Kalau anak FILL menyimpang lebih dari 0,5 px dari bagian rata, tiap anak FILL diberi
+  `minWidth`/`minHeight` sebesar bagian itu. Tetap FILL. Uji di file uji: 720/720 dan 322/322. Laporan impor memuat
+  `timing.fillSplits`.
+- **Tinggi frame saat update.** Sidebar CV (frame vertikal, tinggi tetap 840) jadi 694 sesudah `pen_import` mode
+  update. Sebab: regresi dari butir 21. `patchFrame` memanggil `resizeWithoutConstraints` pada frame lama yang masih
+  HUG, dan Figma mengabaikannya (uji: frame HUG 50 x 100 tetap 50 x 100). Sesudah itu mode FIXED disalin, jadi ukuran
+  salah membeku. Perbaikan: mode ukuran dibuat FIXED dulu, baru diubah ukurannya, lalu mode asli disalin.
+- **Label terlipat.** "Portfolio:", "LinkedIn:" dan seterusnya (Lato 9 px, lebar tetap dari pen) terlipat di Figma
+  karena huruf Figma sedikit lebih lebar dari ukuran pen (34,16 px). Perbaikan di `buildText`: teks berlebar tetap
+  tanpa baris baru yang di pen setinggi satu baris dilebarkan ke lebar ukur Figma kalau lebih lebar; x digeser untuk
+  rata tengah atau kanan.
+- `OUTPUT_REV` tidak dinaikkan, sama alasannya dengan butir 21: layer rusak tidak terbaca lewat kunci, dan menaikkan
+  revisi membangun ulang semua layer.
+- Audit hari yang sama: 21 layar Proofread lawan ekspor pen beda 0,4 sampai 1,2 persen, hanya tepi huruf. Struktur
+  Upsell V1 (6.667 layer pen) sama dengan Figma kecuali lebar judul hasil pencarian 287 lawan 289. Ekspor pen.dev
+  untuk file CV Domain rusak (gambar acak) saat file tidak terbuka di app, jadi uji pikselnya tidak bisa dipakai.
+- Belum diuji ujung ke ujung lewat plugin; plugin di Figma masih build lama sampai dibuka ulang.
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:
