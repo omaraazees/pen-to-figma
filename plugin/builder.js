@@ -412,6 +412,8 @@ var PenBuilder = (function () {
   // Tidak dinaikkan untuk butir 18 (sumber ikon) dan 19 (baseline teks): keduanya hanya mengubah layer yang node
   // pen-nya membawa nilai baru (kunci ikon dengan versi sumber, baselineShift), jadi kunci layer itu sudah berubah
   // dengan sendirinya. Menaikkan revisi akan membangun ulang semua layer di semua hasil impor tanpa beda hasil.
+  // Tidak dinaikkan untuk butir 23 (teks fixed-width dilebarkan, build 0043788e saja): layer yang salah hanya dari
+  // impor 4 Nov sore, dan menaikkan revisi membangun ulang semua layer di semua hasil impor.
   var OUTPUT_REV = 2
   function subtreeKey(pn) {
     if (pn.__k) return pn.__k
@@ -789,10 +791,14 @@ var PenBuilder = (function () {
     // "Portfolio:" 34,2 px di pen, sekitar 34,6 di Figma), jadi teks yang satu baris di pen terlipat. Kalau kotak pen
     // setinggi satu baris dan teksnya lebih lebar dari kotak, kotak dilebarkan secukupnya; geser x untuk teks rata
     // tengah atau kanan diatur createNode lewat ctx.widened.
+    // Butir 23: hanya teks yang di pen memang satu baris. Tinggi kotak saja tidak cukup: teks fixed-width tanpa
+    // tinggi di pen membaca tinggi bawaan Figma (satu baris), jadi subjudul 600 px dilebarkan jadi satu baris panjang.
+    // Selisih huruf pen lawan Figma hanya beberapa persen, jadi kotak hanya dilebarkan kalau kelebihannya kecil
+    // (paling banyak 3 persen ditambah 0,5 px); teks yang jauh lebih lebar dari kotak memang terlipat di pen.
     if (!(w && w.kind === 'fill') && node.characters && node.characters.indexOf('\n') < 0) {
       node.textAutoResize = 'WIDTH_AND_HEIGHT'
       var nw = node.width, nh = node.height
-      if (fh < nh * 1.5 && nw > fw + 0.01) {
+      if (fh < nh * 1.5 && nw > fw + 0.01 && nw <= fw * 1.03 + 0.5) {
         ctx.widened[node.id] = nw - fw
         fw = nw
       }
@@ -1000,6 +1006,8 @@ var PenBuilder = (function () {
   function adoptSection(old, made, ctx) {
     try { old.resizeWithoutConstraints(Math.max(1, made.width), Math.max(1, made.height)) } catch (e) {}
     copyProps(old, made, ['fills'])
+    // Tingkat section ikut pindah (butir 23): replace bisa mengubah section biasa jadi section bertingkat.
+    try { old.setPluginData('sectionLevels', made.getPluginData('sectionLevels') || '') } catch (e) {}
     var bySource = {}
     var olds = old.children.slice()
     for (var i = 0; i < olds.length; i++) {
@@ -1484,8 +1492,8 @@ var PenBuilder = (function () {
       container.appendChild(sec)
       sec.name = root.name ? String(root.name) : 'Section'
       ctx.made++
-      var w = initialDim(parseSize(root.width), 100), h = initialDim(parseSize(root.height), 100)
-      sec.resizeWithoutConstraints(Math.max(1, w), Math.max(1, h))
+      var w = initialDim(parseSize(root.width), null), h = initialDim(parseSize(root.height), null)
+      sec.resizeWithoutConstraints(Math.max(1, w || 100), Math.max(1, h || 100))
       var paints = makePaints(root.fill, ctx)
       sec.fills = paints
       var kids = root.children || []
@@ -1495,6 +1503,15 @@ var PenBuilder = (function () {
           markSource(kid, kids[i].id, ctx.opts.sourceFile)
           if (kids[i].penHash) try { kid.setPluginData('penHash', String(kids[i].penHash)) } catch (e) {}
         }
+      }
+      // Lebar atau tinggi fit_content (tanpa angka cadangan): section seukuran kotak anak, bukan 100 x 100.
+      if (w === null || h === null) {
+        var maxR = 0, maxB = 0
+        for (var c = 0; c < sec.children.length; c++) {
+          maxR = Math.max(maxR, sec.children[c].x + sec.children[c].width)
+          maxB = Math.max(maxB, sec.children[c].y + sec.children[c].height)
+        }
+        if (sec.children.length) sec.resizeWithoutConstraints(Math.max(1, w === null ? maxR : w), Math.max(1, h === null ? maxB : h))
       }
       return sec
     }
@@ -1665,6 +1682,12 @@ var PenBuilder = (function () {
       var topNew = !old && opts.mode !== 'replace' && opts.asSection !== false && convertible(root) &&
         (opts.asSection === true || (opts.topLevel || []).indexOf(String(root.id)) >= 0)
       var levels = old ? (old.type === 'SECTION' ? levelsOf(old) : 0) : Math.max(topNew && root.layout !== 'none' ? 1 : 0, Number(opts.sectionLevels) || 0)
+      // Butir 23: replace yang hasilnya Section (node lama Section, atau asSection true) dengan root ber-auto layout
+      // dibangun sebagai frame dulu lalu diubah jadi section, sama seperti impor baru. Dibangun langsung sebagai
+      // section, anak tanpa x dan y bertumpuk di 0,0 dan section-nya 100 x 100 kalau lebar pen fit_content. Section
+      // lama yang punya sectionLevels dulu dibangun sebagai frame lalu menggantikan section-nya.
+      var replaceSection = opts.mode === 'replace' && old && opts.asSection !== false && (opts.asSection === true || old.type === 'SECTION')
+      if (replaceSection && root.layout !== 'none' && convertible(root)) levels = Math.max(levels, Number(opts.sectionLevels) || 0, 1)
       if (old && old.type !== 'SECTION' && Number(opts.sectionLevels) > 0) ctx.warn('"' + (root.name || root.id) + '" sudah ada sebagai frame: sectionLevels hanya berlaku untuk impor baru supaya id tidak berubah.')
       if (levels > 0 && !convertible(root)) levels = 0
       var asSection = levels > 0 ? false : opts.asSection === true || (opts.asSection !== false && (old ? old.type === 'SECTION' : root.type === 'frame' && root.layout === 'none' && (root.children || []).length > 0))
@@ -1685,7 +1708,7 @@ var PenBuilder = (function () {
         } else if (old && levels > 0 && opts.mode === 'update') {
           made = await patchSectionTree(old, root, ctx)
           patched = true
-        } else if (levels > 0 && !old) {
+        } else if (levels > 0 && (!old || opts.mode === 'replace')) {
           var asFrame = await buildRoot(root, container, ctx, false)
           made = asFrame ? frameToSection(asFrame, root, levels, container, ctx) : null
           if (asFrame) asFrame.remove()

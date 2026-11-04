@@ -396,6 +396,35 @@ Catatan dari putaran yang sama:
   untuk file CV Domain rusak (gambar acak) saat file tidak terbuka di app, jadi uji pikselnya tidak bisa dipakai.
 - Belum diuji ujung ke ujung lewat plugin; plugin di Figma masih build lama sampai dibuka ulang.
 
+## 23. Teks fixed-width melebar jadi satu baris, replace ke Section menumpuk anak (4 Nov, build `a22d1231`)
+
+Muncul saat tiga landing brand LinkedIn Parser (Dream Resume, CV Elevator, Elegant CV) diimpor baru dengan build
+`0043788e`.
+
+- **Teks melebar.** Perbaikan label terlipat di butir 22 menganggap teks satu baris kalau tinggi kotaknya kurang dari
+  1,5 baris. Teks `fixed-width` di pen tidak menyimpan tinggi, jadi tinggi yang dipakai adalah tinggi bawaan Figma,
+  yaitu satu baris. Semua teks fixed-width tanpa baris baru dilebarkan ke lebar satu barisnya: "Turn one profile into
+  any design." 400 jadi 560, subjudul hero 600 jadi satu baris panjang, dan induk HUG ikut melebar sehingga teks
+  `fill_container` di sebelahnya tidak lagi selebar kolom pen. Perbaikan: kotak hanya dilebarkan kalau kelebihannya
+  kecil, paling banyak 3 persen ditambah 0,5 px (selisih huruf pen lawan Figma), bukan teks yang memang terlipat.
+- **Replace ke Section.** Replace dengan `asSection: true` membangun root ber-auto layout langsung sebagai section:
+  anak tanpa x dan y bertumpuk di 0,0 dan section 100 x 100 karena lebar pen `fit_content`. Replace pada section
+  hasil impor baru (yang punya `sectionLevels`) membangun root sebagai frame lalu menggantikan section-nya. Perbaikan:
+  replace yang hasilnya section (node lama section, atau `asSection: true`) dengan root ber-auto layout dibangun
+  sebagai frame lalu diubah jadi section, sama seperti impor baru, dan isi section lama ditukar di tempat (id tetap).
+  Section dari root tanpa layout dan berukuran `fit_content` sekarang seukuran kotak anaknya.
+- `OUTPUT_REV` tidak dinaikkan: layer yang salah hanya dari impor 4 Nov sore dengan build `0043788e`.
+
+Uji di page Tests file Resumedone A/B test:
+
+| Uji | Hasil |
+| --- | --- |
+| Impor baru `eAg8Z` | 8.008 layer dari 8.008 node; lebar dan baris teks hero, kartu 400 px, dan teks `fill_container` di 768 dan 390 sama dengan pen |
+| Piksel per baris (skala 0,5) | Viewports 1,14 persen, tiga flow row 0,31 sampai 0,69 persen; sisa beda di huruf kecil thumbnail resume |
+| Replace section `eAg8Z` tanpa `asSection` | Tetap SECTION, id tetap, 4 anak di posisi pen |
+| Replace frame `jljBn` dengan `asSection: true` | SECTION 6.552 x 15.100 seperti pen, anak tidak bertumpuk |
+| Section utuh lawan pen (skala 0,25) | 1,40 dan 1,39 persen; impor lama Simple hero yang benar 1,48 persen di skala yang sama |
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:
