@@ -215,7 +215,7 @@ function mergeResults(parts) {
   for (const p of parts) add(timing, p.timing)
   return {
     ...parts.at(-1),
-    created: cat('created'), removed: cat('removed'), commentKept: cat('commentKept'), notFound: cat('notFound'), copiesLeft: cat('copiesLeft'),
+    created: cat('created'), removed: cat('removed'), commentKept: cat('commentKept'), sectionsResized: cat('sectionsResized'), notFound: cat('notFound'), copiesLeft: cat('copiesLeft'),
     editedSkipped: cat('editedSkipped'), nodes: sum('nodes'), penNodes: sum('penNodes'), lostNodes: sum('lostNodes'),
     aborted: parts.some((p) => p.aborted), focused: false,
     warnings: [...new Set(cat('warnings'))], timing,
@@ -249,6 +249,20 @@ function markImageRevisions(roots, imageKeys) {
   roots.forEach(walk)
 }
 
+// Induk-induk node di pen, dari yang terdekat ke root, tanpa anak (butir 24): sesudah layar atau bagian di dalamnya
+// diperbarui, plugin menyesuaikan ukuran section induknya (fit_content) dan, pada section dari auto layout, posisi
+// layar-layar sebelahnya. Yang dikirim hanya sifat tata letak induk dan jumlah anaknya.
+function parentsOf(top, steps) {
+  const chain = []
+  let n = top
+  for (let s = 0; s < steps.length; s++) {
+    const { children, ...own } = n
+    chain.unshift({ ...own, childCount: (children ?? []).length, childPos: (children ?? []).map((c) => (c.x === undefined && c.y === undefined ? null : { id: c.id, x: c.x ?? 0, y: c.y ?? 0 })) })
+    n = (children ?? [])[steps[s].i]
+    if (!n) break
+  }
+  return chain
+}
 async function subtreePaths(file, roots) {
   const out = {}
   const tops = new Map()
@@ -266,7 +280,7 @@ async function subtreePaths(file, roots) {
       return null
     }
     const steps = tops.get(top) ? find(tops.get(top), []) : null
-    if (steps && steps.length) out[r.id] = { rootId: top, steps }
+    if (steps && steps.length) out[r.id] = { rootId: top, steps, parents: parentsOf(tops.get(top), steps) }
   }
   return Object.keys(out).length ? out : null
 }
@@ -417,6 +431,7 @@ async function runImport(args, extra) {
         removed: result.removed ?? [],
         commentCheck,
         commentKept: result.commentKept ?? [],
+        sectionsResized: result.sectionsResized ?? [],
         notFound: result.notFound ?? [],
         copiesLeft: result.copiesLeft ?? [],
         editedSkipped: result.editedSkipped ?? [],
@@ -594,7 +609,7 @@ server.registerTool(
       if (rootStamp.length) await bridge.request('stamp', { items: rootStamp }, { timeoutMs: LONG_TIMEOUT })
       return text({
         ...out,
-        imported: imported ? { created: imported.created.length, figmaNodesCreated: imported.figmaNodesCreated, reusedLayers: imported.timing?.inPlugin?.reusedLayers ?? 0, patched: imported.created.filter((c) => c.patched).length, commentCheck: imported.commentCheck, commentKept: imported.commentKept, seconds: Math.round((imported.timing?.total ?? 0) / 100) / 10, notFound: imported.notFound, editedSkipped: imported.editedSkipped } : null,
+        imported: imported ? { created: imported.created.length, figmaNodesCreated: imported.figmaNodesCreated, reusedLayers: imported.timing?.inPlugin?.reusedLayers ?? 0, patched: imported.created.filter((c) => c.patched).length, commentCheck: imported.commentCheck, commentKept: imported.commentKept, sectionsResized: imported.sectionsResized, seconds: Math.round((imported.timing?.total ?? 0) / 100) / 10, notFound: imported.notFound, editedSkipped: imported.editedSkipped } : null,
         warnings: imported?.warnings ?? [],
         page: look.page,
       })

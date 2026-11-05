@@ -337,6 +337,7 @@ var PenBuilder = (function () {
     this.timing = {}
     this.iconTemplates = {}
     this.widened = {}
+    this.refitted = []
     this.fontUse = {}
     this.existing = null
     this.fontBook = null
@@ -1146,6 +1147,8 @@ var PenBuilder = (function () {
         markSource(out[i], kids[i].id, ctx.opts.sourceFile)
         if (kids[i].penHash) try { out[i].setPluginData('penHash', String(kids[i].penHash)) } catch (e) {}
       }
+      // Butir 24: lebar atau tinggi fit_content mengikuti isi yang baru, bukan ukuran section lama.
+      fitSection(old, root)
     } else {
       // Posisi dan nama root diatur di Figma (sama seperti ganti di tempat): keduanya tidak ditimpa, kecuali keepName false.
       var x = old.x, y = old.y, name = old.name
@@ -1201,6 +1204,98 @@ var PenBuilder = (function () {
     old.remove()
     return made
   }
+  // ── Induk ikut menyesuaikan (butir 24) ──────────────────────────────────
+  // Layar atau bagian di dalamnya yang diperbarui sendiri (pen_sync, push node) bisa berubah ukuran. Section tidak
+  // punya auto layout, jadi tanpa ini section induknya tetap seukuran lama dan layar sebelahnya tidak bergeser.
+  // Section biasa (tanpa layout di pen): lebar atau tinggi fit_content mengikuti kotak anak, angka tetap dipakai apa
+  // adanya. Section dari auto layout pen: posisi anak dan ukuran section dihitung Figma di frame sementara yang dibangun
+  // dari sifat tata letak pen, dengan kotak seukuran tiap anak, sama seperti patchSectionTree.
+  function fitSection(sec, pn) {
+    var w = initialDim(parseSize(pn.width), null), h = initialDim(parseSize(pn.height), null)
+    if (w !== null && h !== null) {
+      if (Math.abs(sec.width - w) < 0.01 && Math.abs(sec.height - h) < 0.01) return false
+    } else {
+      if (!sec.children.length) return false
+      var maxR = 0, maxB = 0
+      for (var c = 0; c < sec.children.length; c++) {
+        maxR = Math.max(maxR, sec.children[c].x + sec.children[c].width)
+        maxB = Math.max(maxB, sec.children[c].y + sec.children[c].height)
+      }
+      if (w === null) w = maxR
+      if (h === null) h = maxB
+    }
+    if (Math.abs(sec.width - w) < 0.01 && Math.abs(sec.height - h) < 0.01) return false
+    sec.resizeWithoutConstraints(Math.max(1, w), Math.max(1, h))
+    return true
+  }
+  async function relayoutSection(sec, pn, ctx) {
+    var shallow = {}
+    for (var k in pn) if (k !== 'children' && k !== 'childCount' && k !== 'childPos' && k.charAt(0) !== '_') shallow[k] = pn[k]
+    shallow.children = []
+    var temp = await createNode(shallow, figma.currentPage, false, ctx)
+    ctx.made--
+    var kids = sec.children.slice()
+    var boxes = []
+    for (var i = 0; i < kids.length; i++) {
+      var r = figma.createRectangle()
+      r.resize(Math.max(0.01, kids[i].width), Math.max(0.01, kids[i].height))
+      r.fills = []
+      r.visible = kids[i].visible
+      temp.appendChild(r)
+      boxes.push(r)
+    }
+    try { temp.resize(Math.max(0.01, temp.width), Math.max(0.01, temp.height)) } catch (e) {}
+    var moved = false
+    for (var j = 0; j < kids.length; j++) {
+      if (Math.abs(kids[j].x - boxes[j].x) > 0.01 || Math.abs(kids[j].y - boxes[j].y) > 0.01) moved = true
+      kids[j].x = boxes[j].x
+      kids[j].y = boxes[j].y
+    }
+    var resized = Math.abs(sec.width - temp.width) > 0.01 || Math.abs(sec.height - temp.height) > 0.01
+    if (resized) sec.resizeWithoutConstraints(Math.max(1, temp.width), Math.max(1, temp.height))
+    temp.remove()
+    return moved || resized
+  }
+  // parents: induk pen dari yang terdekat ke root (server, subtreePaths). Berhenti di induk pertama yang tidak cocok.
+  async function refitParents(made, parents, ctx) {
+    var node = made.parent
+    var fixed = []
+    for (var p = 0; p < parents.length && node && node.type !== 'PAGE'; p++) {
+      var pn = parents[p]
+      var same = sourceOf(node) === String(pn.id) || node.name === pn.name
+      if (!same || node.children.length !== pn.childCount) {
+        if (node.type === 'SECTION') ctx.warn('Ukuran section "' + node.name + '" tidak disesuaikan: susunannya sudah beda dari pen.')
+        break
+      }
+      if (node.type === 'SECTION') {
+        var changed = false
+        if (levelsOf(node) > 0 && hasLayout(pn)) changed = await relayoutSection(node, pn, ctx)
+        else {
+          // Section biasa: posisi anak dari x dan y pen. Sidik layar tidak memuat posisi, jadi layar yang hanya
+          // bergeser (karena layar sebelahnya melebar) tidak ikut di-sync tanpa ini.
+          var pos = pn.childPos || []
+          var byId = {}
+          for (var bi = 0; bi < node.children.length; bi++) { var sid = sourceOf(node.children[bi]); if (sid) byId[sid] = node.children[bi] }
+          for (var cp = 0; cp < pos.length; cp++) {
+            var at = pos[cp]
+            if (!at) continue
+            var kid = byId[String(at.id)] || node.children[cp]
+            if (!kid) continue
+            if (Math.abs(kid.x - at.x) > 0.01 || Math.abs(kid.y - at.y) > 0.01) { kid.x = at.x; kid.y = at.y; changed = true }
+          }
+          if (fitSection(node, pn)) changed = true
+        }
+        if (changed) fixed.push({ id: node.id, name: node.name, width: node.width, height: node.height })
+      } else if (node.type === 'FRAME' && node.layoutMode !== 'NONE') {
+        // Frame auto layout menyesuaikan sendiri.
+      } else {
+        break
+      }
+      node = node.parent
+    }
+    return fixed
+  }
+
   // ── Section bertingkat (sectionLevels) ──────────────────────────────────
   // Root (dan pada level 2 ke atas, frame anaknya) dijadikan Section Figma. Section tidak punya auto layout, jadi
   // posisinya selalu dihitung Figma dulu di frame biasa yang dibangun dari pen, baru isinya dipindah ke section.
@@ -1769,6 +1864,11 @@ var PenBuilder = (function () {
         cursorX += made.width + gap
       }
       ctx.fillSplits = (ctx.fillSplits || 0) + evenFills(made)
+      // Butir 24: section induk ikut menyesuaikan ukuran (dan posisi layar sebelahnya) sesudah layar diperbarui.
+      if (old && opts.subtrees && opts.subtrees[root.id] && opts.subtrees[root.id].parents) {
+        var refit = await refitParents(made, opts.subtrees[root.id].parents, ctx)
+        for (var rf = 0; rf < refit.length; rf++) ctx.refitted.push(refit[rf])
+      }
       if (!subtree) {
         markSource(made, root.id, opts.sourceFile)
         stampFingerprint(made)
@@ -1815,7 +1915,7 @@ var PenBuilder = (function () {
     if (edited.length) ctx.warn(edited.length + ' hasil impor tidak ditimpa karena isinya sudah diubah di Figma: ' + edited.map(function (x) { return x.name + ' (' + x.id + ')' }).join(', ') + '. Pakai overwriteEdited kalau memang mau ditimpa.')
     if (ctx.commentKept.length) ctx.warn(ctx.commentKept.length + ' node dengan comment tidak dihapus: ' + ctx.commentKept.map(function (x) { return x.name + ' (' + x.id + ', ' + x.reason + ')' }).join(', '))
     if (notFound.length) ctx.warn(notFound.length + ' node pen dilewati karena belum ada pasangannya di Figma (onlyExisting): ' + notFound.map(function (x) { return x.name + ' (' + x.source + ')' }).join(', '))
-    return { timing: ctx.timing, created: created, notFound: notFound, aborted: aborted, removed: removed, commentKept: ctx.commentKept, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, reusedNodes: ctx.reused, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
+    return { timing: ctx.timing, created: created, notFound: notFound, aborted: aborted, removed: removed, commentKept: ctx.commentKept, sectionsResized: ctx.refitted, copiesLeft: copies, editedSkipped: edited, nodes: ctx.made, reusedNodes: ctx.reused, penNodes: penTotal, lostNodes: ctx.lost, fonts: fonts, warnings: ctx.warnings, page: { id: page.id, name: page.name } }
   }
 
   // Butir 22: pen membagi ruang sisa rata ke anak fill_container. Figma menyisihkan padding tiap anak FILL dulu, baru

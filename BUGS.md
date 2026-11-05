@@ -425,6 +425,37 @@ Uji di page Tests file Resumedone A/B test:
 | Replace frame `jljBn` dengan `asSection: true` | SECTION 6.552 x 15.100 seperti pen, anak tidak bertumpuk |
 | Section utuh lawan pen (skala 0,25) | 1,40 dan 1,39 persen; impor lama Simple hero yang benar 1,48 persen di skala yang sama |
 
+## 24. Section tidak ikut melebar saat layar di dalamnya di-sync atau di-push (5 Nov, build `c27f4106`)
+
+Umar: sync dan push update harus ikut mengubah lebar section di Figma.
+
+- **Penyebab.** `pen_sync` dan push node memperbarui layar di dalam section, bukan section-nya. Section tidak punya
+  auto layout, jadi ukurannya tetap ukuran lama dan layar sebelahnya tidak bergeser. Update root section biasa juga
+  memakai ukuran section lama kalau lebar atau tinggi pen `fit_content`.
+- **Perbaikan.** Server mengirim induk pen tiap node yang diperbarui (sifat tata letak dan jumlah anak, tanpa isi)
+  lewat `subtrees[id].parents`. Sesudah layar diperbarui, plugin menelusuri induknya di Figma: section biasa diberi
+  ukuran pen kalau angka tetap, atau seukuran kotak anaknya kalau `fit_content`; section dari auto layout pen
+  (`sectionLevels`) dihitung ulang di frame sementara berisi kotak seukuran tiap anak, jadi layar sebelahnya ikut
+  bergeser dan section ikut melebar. Frame auto layout di tengah jalan dilewati karena menyesuaikan sendiri. Kalau
+  susunan induk di Figma sudah beda dari pen (nama dan jumlah anak), berhenti dan memberi peringatan.
+- **Posisi layar di section biasa.** Sidik layar tidak memuat x dan y, jadi layar yang hanya bergeser karena layar
+  sebelahnya melebar tidak ikut di-sync, dan section tidak melebar karena kotak anaknya tetap. Server sekarang ikut
+  mengirim posisi pen tiap anak (`childPos`); plugin memindahkan anak section biasa ke posisi pen (dicocokkan lewat
+  penanda asal, cadangannya urutan) sebelum mengukur section.
+- Laporan impor dan sync memuat `sectionsResized` (id, nama, ukuran baru).
+- `OUTPUT_REV` tidak dinaikkan: hanya ukuran section dan posisi layar di dalamnya yang berubah, isi layer tidak.
+
+Uji di file Untitled dengan probe sendiri (`section-probe.pen` di scratchpad, dua section berisi layar 300 sampai 400):
+
+| Uji | Hasil |
+| --- | --- |
+| Push `Layar D` 300 jadi 600 di section auto layout (build `517e1068`) | 0 layer dibangun, section 1200 jadi 1500 seperti pen, Layar E bergeser, jarak tetap 100 |
+| `pen_sync` `Layar A` 400 jadi 700 di section biasa (build `517e1068`) | Layar A 700, tapi Layar B tidak bergeser dan section tetap 900: dasar perbaikan posisi di atas |
+| `pen_sync` `Layar A` 700 jadi 750 di section biasa (build `c27f4106`, server dimulai ulang) | 0 layer dibangun, Layar B pindah ke x 850 seperti pen, section 900 jadi 1250 (`sectionsResized`) |
+
+Yang belum: kalau di pen hanya posisi layar yang berubah (tidak ada layar yang isinya berubah), `pen_sync` melaporkannya di
+`outsideScreensChanged` dan tidak memindahkan apa pun.
+
 ## Putaran perbaikan dan uji di Figma (11 Okt, build `9a3c569b`)
 
 Diuji di file `Untitled` (draf, bukan file Resumedone) dengan plugin sungguhan:
