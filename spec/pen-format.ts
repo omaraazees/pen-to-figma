@@ -165,9 +165,12 @@ export interface Frame extends Rectangleish, CanHaveChildren, Layout {
   slot?: false | string[];
 }
 export interface Group extends Entity, CanHaveChildren, CanHaveEffects { type: "group"; }
-export interface Note extends Entity, Size, TextStyle { type: "note"; content?: TextContent; }
-export interface Prompt extends Entity, Size, TextStyle { type: "prompt"; content?: TextContent; model?: StringOrVariable; }
-export interface Context extends Entity, Size, TextStyle { type: "context"; content?: TextContent; }
+export interface Note extends Entity, Size {
+  type: "note";
+  content?: TextContent;
+  /** Default #FEE484. */
+  color?: ColorOrVariable;
+}
 /** Icon from a library. The icon is scaled to fit the width and height. */
 export interface Icon extends Entity, Size, CanHaveEffects {
   type: "icon";
@@ -212,6 +215,6 @@ export interface Ref extends Entity {
 - `type` is present = replacement: the descendant node is fully replaced with a new node tree. */ };
   [key: string]: any;
 }
-export type Child = Frame | Group | Rectangle | Ellipse | Path | Polygon | Text | Note | Prompt | Context | Icon | Script | Browser | Ref;
+export type Child = Frame | Group | Rectangle | Ellipse | Path | Polygon | Text | Note | Icon | Script | Browser | Ref;
 export type IdPath = string;
-export interface Document { version: "2.21"; themes?: { [key: string /** RegEx: [^:]+ */]: string[] }; imports?: { [key: string]: string /** Value: relative URI of imported .pen file. Key: short alias. */ }; variables?: { [key: string /** RegEx: [^:]+ */]: { type: "boolean"; value: BooleanOrVariable | { value: BooleanOrVariable; theme?: Theme }[] } | { type: "color"; value: ColorOrVariable | { value: ColorOrVariable; theme?: Theme }[] } | { type: "number"; value: NumberOrVariable | { value: NumberOrVariable; theme?: Theme }[] } | { type: "string"; value: StringOrVariable | { value: StringOrVariable; theme?: Theme }[] } }; children: (Frame | Group | Rectangle | Ellipse | Polygon | Path | Text | Note | Context | Prompt | Icon | Script | Browser | Ref)[]; }
+export interface Document { version: "2.22"; themes?: { [key: string /** RegEx: [^:]+ */]: string[] }; imports?: { [key: string]: string /** Value: relative URI of imported .pen file. Key: short alias. */ }; variables?: { [key: string /** RegEx: [^:]+ */]: { type: "boolean"; value: BooleanOrVariable | { value: BooleanOrVariable; theme?: Theme }[] } | { type: "color"; value: ColorOrVariable | { value: ColorOrVariable; theme?: Theme }[] } | { type: "number"; value: NumberOrVariable | { value: NumberOrVariable; theme?: Theme }[] } | { type: "string"; value: StringOrVariable | { value: StringOrVariable; theme?: Theme }[] } }; children: (Frame | Group | Rectangle | Ellipse | Polygon | Path | Text | Note | Icon | Script | Browser | Ref)[]; }

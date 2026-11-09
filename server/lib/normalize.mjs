@@ -1,4 +1,4 @@
-// Membaca dokumen .pen (format 2.21, https://docs.pencil.dev/for-developers/the-pen-format) lalu
+// Membaca dokumen .pen (format 2.22, https://docs.pencil.dev/for-developers/the-pen-format) lalu
 // menghasilkan pohon "datar" yang siap dibangun plugin Figma:
 //   - library `imports` (alias seperti `H:`) dimuat dan id-nya diberi awalan alias
 //   - instance `ref` dikembangkan jadi pohon biasa, termasuk override `descendants`
@@ -15,10 +15,10 @@ const MAX_REF_DEPTH = 40
 
 // Versi format yang sudah diuji (lihat spec/pen-format.ts). Kalau dokumen lebih baru, importer memberi peringatan
 // supaya importer diperbarui (jalankan spec/check-spec.mjs).
-export const TESTED_VERSION = '2.21'
+export const TESTED_VERSION = '2.22'
 const KNOWN_TYPES = new Set(['frame', 'group', 'rectangle', 'ellipse', 'polygon', 'path', 'text', 'icon', 'ref',
   'note', 'prompt', 'context', 'script', 'browser', 'line', 'icon_font'])
-// Properti yang dikenal (skema 2.21 plus bentuk lama). Properti di luar daftar ini dilaporkan sebagai peringatan.
+// Properti yang dikenal (skema 2.22 plus bentuk lama). Properti di luar daftar ini dilaporkan sebagai peringatan.
 const KNOWN_PROPS = new Set([
   'id', 'type', 'name', 'context', 'reusable', 'theme', 'enabled', 'opacity', 'flipX', 'flipY', 'layoutPosition',
   'metadata', 'rotation', 'x', 'y', 'width', 'height', 'fill', 'stroke', 'strokeWidth', 'strokeLinecap',
@@ -27,7 +27,7 @@ const KNOWN_PROPS = new Set([
   'fontStyle', 'underline', 'lineHeight', 'textAlign', 'textAlignVertical', 'strikethrough', 'href', 'content',
   'textGrowth', 'children', 'layout', 'gap', 'layoutIncludeStroke', 'padding', 'justifyContent', 'alignItems',
   'clip', 'placeholder', 'slot', 'library', 'icon', 'weight', 'scriptUri', 'inputs', 'url', 'deviceId', 'zoom',
-  'scrollX', 'scrollY', 'ref', 'descendants', 'model',
+  'scrollX', 'scrollY', 'ref', 'descendants', 'model', 'color',
   // bentuk lama / tambahan yang tetap ditangani
   'effects', 'iconFontName', 'iconFontFamily', 'size', 'd', 'windingRule', 'textTransform', 'textDecoration',
   'alignSelf', 'wrap', 'dashPattern', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'locked', 'visible',

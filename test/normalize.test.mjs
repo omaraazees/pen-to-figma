@@ -132,9 +132,24 @@ test('peringatan versi baru, tipe dan properti yang belum dikenal', async () => 
     children: [{ id: 'A', type: 'frame', glassEffect: 3, children: [{ id: 'B', type: 'hologram' }] }],
   }))
   const r = await normalize(file, ['A'])
-  assert.ok(r.warnings.some((w) => w.includes('2.30') && w.includes('2.21')))
+  assert.ok(r.warnings.some((w) => w.includes('2.30') && w.includes('2.22')))
   assert.ok(r.warnings.some((w) => w.includes('glassEffect')))
   assert.ok(r.warnings.some((w) => w.includes('hologram')))
   const ok = await normalize(fixture, ['ROOT1'])
   assert.ok(!ok.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru')), ok.warnings.join('\n'))
+})
+
+test('format 2.22: note dengan color dilewati tanpa peringatan', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'p2f-'))
+  const file = path.join(dir, 'n.pen')
+  await fs.writeFile(file, JSON.stringify({
+    version: '2.22',
+    children: [{ id: 'A', type: 'frame', width: 100, height: 100, children: [
+      { id: 'N', type: 'note', width: 50, height: 50, color: '#FEE484' },
+      { id: 'T', type: 'text', content: 'hai' },
+    ] }],
+  }))
+  const r = await normalize(file, ['A'])
+  assert.ok(!r.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru')), r.warnings.join('\n'))
+  assert.deepEqual(r.roots[0].children.map((c) => c.id), ['T'])
 })

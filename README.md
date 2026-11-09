@@ -49,7 +49,7 @@ Tool yang tersedia untuk Claude:
 
 ## Yang ditangani
 
-- Format `.pen` 2.21 (spesifikasi resmi: https://docs.pencil.dev/for-developers/the-pen-format), plus bentuk lama
+- Format `.pen` 2.22 (spesifikasi resmi: https://docs.pencil.dev/for-developers/the-pen-format), plus bentuk lama
   `icon_font` dan stroke objek.
 - **Library `imports`** (alias `H:` dan seterusnya): komponen dari `.lib.pen` dimuat dari disk.
 - Komponen dan instance (`ref`): override properti, override bersarang (`a/b`), ganti node (`type`), ganti anak
@@ -226,7 +226,7 @@ tampil benar di layarmu, tapi orang lain melihat font hilang. Untuk mencegahnya:
 ## Kalau format .pen atau Figma berubah
 
 - Saat impor, importer memberi peringatan kalau versi dokumen lebih baru dari yang diuji (`TESTED_VERSION` di
-  `server/lib/normalize.mjs`, sekarang 2.21), atau kalau ada tipe node atau properti yang belum dikenal. Peringatan
+  `server/lib/normalize.mjs`, sekarang 2.22), atau kalau ada tipe node atau properti yang belum dikenal. Peringatan
   itu muncul di hasil `pen_import`.
 - `node spec/check-spec.mjs` membandingkan skema resmi di https://docs.pencil.dev/for-developers/the-pen-format
   dengan salinan `spec/pen-format.ts`. Kalau berubah, skrip mencetak baris yang baru dan yang hilang.
