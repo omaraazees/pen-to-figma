@@ -2111,5 +2111,5 @@ var PenBuilder = (function () {
     return { stamped: out }
   }
 
-  return { build: build, arrange: arrange, lookup: lookup, stamp: stamp, stampKeys: stampKeys, cachedImages: cachedImages, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
+  return { FontBook: FontBook, build: build, arrange: arrange, lookup: lookup, stamp: stamp, stampKeys: stampKeys, cachedImages: cachedImages, _test: { parseColor: parseColor, gradientPaint: gradientPaint, parseSize: parseSize, normWeight: normWeight } }
 })()

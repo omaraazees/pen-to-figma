@@ -16,6 +16,7 @@ import { notInFigma, weightsNotInFigma } from './lib/fonts.mjs'
 import { decodePng, encodePng, comparePixels } from './lib/pixels.mjs'
 import { fontMetrics, baselineShift } from './lib/metrics.mjs'
 import { fileKeyOf, rememberedKey, rememberKey, commentAnchors } from './lib/comments.mjs'
+import { captureHtml, loadImages } from './lib/render.mjs'
 
 const PORT = Number(process.env.PEN_TO_FIGMA_PORT) || 3056
 const bridge = new Bridge(PORT)
@@ -637,6 +638,40 @@ server.registerTool(
       const norm = await normalize(f, ids)
       const info = await fontReport(fontUsage(norm.roots))
       return text({ fonts: info.fonts, fontsNotInFigma: info.missing, fontWeightsNotInFigma: info.missingWeights, note: info.warning })
+    } catch (err) {
+      return fail(err.message)
+    }
+  },
+)
+
+server.registerTool(
+  'pen_render',
+  {
+    title: 'Impor lewat render browser (mode render)',
+    description:
+      'Impor layar ke Figma dari HTML hasil ekspor pen.dev, dengan cara html.to.design: HTML dirender di Chromium lokal, lalu posisi, ukuran, dan gaya tiap elemen dari hasil render dibangun jadi layer Figma berposisi tetap (tanpa auto layout). Langkah sebelumnya: di MCP pencil jalankan Export([ids], "html-css", "<path>.html", {includeLayerIds: true}). Gratis, tanpa kuota, font lokal (Gilroy) tetap terbaca. Mode default: layar baru di kanan isi page. replaceNodeId atau replaceSelection: ganti node itu di tempat (posisi, urutan, dan nama lama dipakai).',
+    inputSchema: {
+      htmlFile: z.string().describe('Path HTML hasil Export html-css dengan includeLayerIds: true'),
+      nodeIds: z.array(z.string()).optional().describe('Id layer pen yang diimpor; default semua root di HTML'),
+      replaceNodeId: z.string().optional().describe('Id node Figma yang diganti hasil impor'),
+      replaceSelection: z.boolean().optional().describe('Ganti node yang sedang dipilih di Figma'),
+      fallbackFont: z.string().optional().describe('Font pengganti kalau font tidak ada di Figma. Default Inter'),
+      focus: z.boolean().optional().describe('Geser layar Figma ke hasil. Default true'),
+      targets: z.record(z.string()).optional().describe('Peta id pen -> id node Figma (frame atau section) yang diganti di tempat. Id node lama dipertahankan, frame anak bernama sama dipakai ulang (link tetap hidup)'),
+      assetDir: z.string().optional().describe('Folder file .pen, untuk gambar yang dirujuk relatif. Isi kalau HTML diekspor ke folder lain'),
+    },
+  },
+  async ({ htmlFile, nodeIds, replaceNodeId, replaceSelection, fallbackFont, focus, targets, assetDir }) => {
+    try {
+      const file = expand(htmlFile)
+      const cap = await captureHtml(file, { nodeIds, assetDir: assetDir ? expand(assetDir) : undefined })
+      const images = await loadImages(cap.roots, cap.dir)
+      await waitForPlugin()
+      const res = await bridge.request('render', { payload: { roots: cap.roots, images, file: path.basename(file) }, opts: { replaceNodeId, replaceSelection, fallbackFont, focus, targets } }, { timeoutMs: LONG_TIMEOUT })
+      if (cap.fontsMissing.length) res.fontsNotLoadedInBrowser = cap.fontsMissing
+      const stale = await staleNote(res.build)
+      if (stale) res.warning = stale
+      return text(res)
     } catch (err) {
       return fail(err.message)
     }

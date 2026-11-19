@@ -95,6 +95,16 @@ async function handle(msg) {
       var wantFocus = opts.focus === true || (opts.focus !== false && result.nodes <= FOCUS_LIMIT)
       result.focused = wantFocus && result.created.length > 0
       if (result.focused) await focusOn(result.created.map(function (c) { return c.id }))
+    } else if (msg.action === 'render') {
+      var ropts = msg.opts || {}
+      if (ropts.replaceSelection) {
+        var rsel = figma.currentPage.selection
+        if (rsel.length !== 1) throw new Error('Pilih tepat satu node di Figma untuk diganti (sekarang ' + rsel.length + ').')
+        ropts.replaceNodeId = rsel[0].id
+      }
+      ropts.onProgress = function (n) { post({ type: 'progress', id: id, nodes: n }) }
+      result = await RenderBuilder.run(msg.payload, ropts)
+      if (result.created.length && ropts.focus !== false) await focusOn(result.created.map(function (c) { return c.id }))
     } else if (msg.action === 'arrange') {
       var aopts = msg.opts || {}
       result = await PenBuilder.arrange(msg.items || [], aopts)

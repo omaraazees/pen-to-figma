@@ -86,7 +86,7 @@ test('leader, follower, dan plugin palsu', async () => {
     plugin = await fakePlugin(received)
     follower = await startClient()
     const tools = await leader.listTools()
-    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_arrange', 'pen_figma_check', 'pen_figma_compare', 'pen_figma_focus', 'pen_figma_status', 'pen_fonts', 'pen_import', 'pen_list', 'pen_sync'])
+    assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['pen_figma_arrange', 'pen_figma_check', 'pen_figma_compare', 'pen_figma_focus', 'pen_figma_status', 'pen_fonts', 'pen_import', 'pen_list', 'pen_render', 'pen_sync'])
 
     const list = parse(await follower.callTool({ name: 'pen_list', arguments: { file: fixture } }))
     assert.equal(list.items[0].id, 'ROOT1')

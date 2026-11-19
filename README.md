@@ -46,6 +46,7 @@ Tool yang tersedia untuk Claude:
 | `pen_figma_status` | Cek plugin tersambung, file, page, dan pilihan aktif. Dijawab juga saat plugin sibuk (`busy`, aksi yang berjalan, progres). |
 | `pen_figma_check` | Periksa hasil: sidik tata letak tiap layer dan ekspor PNG node Figma, untuk dibandingkan dengan pen. Hanya membaca. |
 | `pen_figma_focus` | Zoom ke node hasil impor. |
+| `pen_render` | Impor lewat render browser (mode render, lihat di bawah). |
 
 ## Yang ditangani
 
@@ -69,6 +70,23 @@ Tool yang tersedia untuk Claude:
 
 Yang dilewati dengan catatan: `note`, `prompt`, `context`, `script`, `browser`, shader. Mesh gradient jadi
 warna solid. Komponen yang tidak ditemukan jadi kotak magenta bernama "Komponen hilang: …".
+
+## Mode render (`pen_render`)
+
+Cara yang sama dengan html.to.design, tapi gratis dan dijalankan dari Claude: HTML ekspor pen.dev dirender di
+Chromium lokal (Playwright global), lalu posisi, ukuran, dan gaya tiap elemen dari hasil render dibangun jadi layer
+Figma berposisi tetap. Tata letak tidak dihitung ulang, jadi hasilnya mengikuti render browser. Tanpa auto layout.
+
+1. Di MCP pencil: `Export([id], "html-css", "<path>.html", {includeLayerIds: true})`.
+2. `pen_render` dengan `htmlFile`, `assetDir` (folder file `.pen`, untuk gambar relatif), dan `targets`
+   (`{idPen: idFigma}`) untuk mengganti Section atau frame lama di tempat. Id node lama dan frame anak yang namanya
+   sama dipakai ulang, jadi link Figma tetap hidup; posisi dan nama lama dikembalikan walau impor berhenti di tengah.
+   Tanpa `targets` hasilnya jadi layar baru di kanan isi page.
+
+Yang ditangani: gradien (juga teks dan border bergradien), bayangan, blur, outline, radius termasuk elips,
+transform (rotasi, skala), gambar lokal, ikon SVG, teks dengan patahan baris yang disamakan dengan Chrome, dan teks di
+bawah 1 px (thumbnail resume) yang dibangun sebagai vektor. Selisih yang tersisa: mesin teks kanvas pen sedikit lebih
+rapat dari browser, jadi patahan baris kadang beda satu kata dari pen.
 
 ## Push per layar ke frame yang sudah diatur di Figma
 
