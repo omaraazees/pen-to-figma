@@ -1,8 +1,9 @@
-// Membaca dokumen .pen (format 2.22, https://docs.pencil.dev/for-developers/the-pen-format) lalu
+// Membaca dokumen .pen (format 2.25, https://docs.pencil.dev/for-developers/the-pen-format) lalu
 // menghasilkan pohon "datar" yang siap dibangun plugin Figma:
 //   - library `imports` (alias seperti `H:`) dimuat dan id-nya diberi awalan alias
 //   - instance `ref` dikembangkan jadi pohon biasa, termasuk override `descendants`
 //     (ubah properti, ganti node bila ada `type`, ganti anak bila ada `children`)
+//   - ref ke node `variants` (2.25) diarahkan ke varian yang cocok dengan `variant` instance
 //   - variabel `$nama` dan tema diselesaikan sesuai konteks tema tiap node
 //   - node `enabled: false` dibuang
 //   - ikon library dan gambar dikumpulkan supaya bisa diambil server
@@ -15,10 +16,10 @@ const MAX_REF_DEPTH = 40
 
 // Versi format yang sudah diuji (lihat spec/pen-format.ts). Kalau dokumen lebih baru, importer memberi peringatan
 // supaya importer diperbarui (jalankan spec/check-spec.mjs).
-export const TESTED_VERSION = '2.22'
-const KNOWN_TYPES = new Set(['frame', 'group', 'rectangle', 'ellipse', 'polygon', 'path', 'text', 'icon', 'ref',
+export const TESTED_VERSION = '2.25'
+const KNOWN_TYPES = new Set(['frame', 'variants', 'group', 'rectangle', 'ellipse', 'polygon', 'path', 'text', 'icon', 'ref',
   'note', 'prompt', 'context', 'script', 'browser', 'line', 'icon_font'])
-// Properti yang dikenal (skema 2.22 plus bentuk lama). Properti di luar daftar ini dilaporkan sebagai peringatan.
+// Properti yang dikenal (skema 2.25 plus bentuk lama). Properti di luar daftar ini dilaporkan sebagai peringatan.
 const KNOWN_PROPS = new Set([
   'id', 'type', 'name', 'context', 'reusable', 'theme', 'enabled', 'opacity', 'flipX', 'flipY', 'layoutPosition',
   'metadata', 'rotation', 'x', 'y', 'width', 'height', 'fill', 'stroke', 'strokeWidth', 'strokeLinecap',
@@ -27,7 +28,7 @@ const KNOWN_PROPS = new Set([
   'fontStyle', 'underline', 'lineHeight', 'textAlign', 'textAlignVertical', 'strikethrough', 'href', 'content',
   'textGrowth', 'children', 'layout', 'gap', 'layoutIncludeStroke', 'padding', 'justifyContent', 'alignItems',
   'clip', 'placeholder', 'slot', 'library', 'icon', 'weight', 'scriptUri', 'inputs', 'url', 'deviceId', 'zoom',
-  'scrollX', 'scrollY', 'ref', 'descendants', 'model', 'color',
+  'scrollX', 'scrollY', 'ref', 'descendants', 'model', 'color', 'strokeDash', 'variant',
   // bentuk lama / tambahan yang tetap ditangani
   'effects', 'iconFontName', 'iconFontFamily', 'size', 'd', 'windingRule', 'textTransform', 'textDecoration',
   'alignSelf', 'wrap', 'dashPattern', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'locked', 'visible',
@@ -276,7 +277,13 @@ function makeExpander(project, index) {
       warn(`Rantai komponen terlalu dalam di "${inst.ref}", dihentikan.`)
       return placeholder(inst)
     }
-    const comp = lookup(inst.ref)
+    const target = lookup(inst.ref)
+    if (!target) {
+      missingRefs++
+      return placeholder(inst)
+    }
+    // Ref ke node `variants` memakai salah satu variannya (komponen reusable teratas di dalamnya).
+    const comp = target.type === 'variants' ? pickVariant(target, inst.variant) : target
     if (!comp) {
       missingRefs++
       return placeholder(inst)
@@ -310,12 +317,45 @@ function makeExpander(project, index) {
     delete base.y
     delete base.layoutPosition
     for (const [k, v] of Object.entries(inst)) {
-      if (k === 'type' || k === 'ref' || k === 'descendants' || k === 'reusable') continue
+      if (k === 'type' || k === 'ref' || k === 'descendants' || k === 'reusable' || k === 'variant') continue
       base[k] = clone(v)
     }
-    if (!inst.name && comp.name) base.name = comp.name
+    // Seperti instance Figma dari component set: nama default instance adalah nama komponen (node `variants`).
+    if (!inst.name && (target.name || comp.name)) base.name = target.name || comp.name
     base.__inst = true
     return base
+  }
+
+  // Varian = keturunan reusable teratas node `variants` (tidak masuk ke dalam varian lain).
+  // Yang dipilih: varian pertama yang semua nilai axis-nya cocok dengan pilihan instance; axis yang tidak disebut
+  // instance memakai nilai pertama axis itu, axis yang tidak disebut varian cocok dengan nilai apa pun.
+  function pickVariant(set, chosen) {
+    const variants = []
+    const walk = (nodes) => {
+      for (const n of nodes ?? []) {
+        if (!n || typeof n !== 'object' || n.enabled === false) continue
+        if (n.reusable) variants.push(n)
+        else walk(n.children)
+      }
+    }
+    walk(set.children)
+    if (!variants.length) {
+      warn(`Komponen varian "${set.name ?? set.id}" tidak punya varian.`)
+      return null
+    }
+    const axes = set.reusable && typeof set.reusable === 'object' ? set.reusable : {}
+    const want = {}
+    for (const [axis, values] of Object.entries(axes)) if (Array.isArray(values) && values.length) want[axis] = String(values[0])
+    if (chosen && typeof chosen === 'object') for (const [axis, val] of Object.entries(chosen)) want[axis] = String(val)
+    const hit = variants.find((v) => {
+      if (!v.reusable || typeof v.reusable !== 'object') return true
+      return Object.entries(v.reusable).every(([axis, val]) => !(axis in want) || want[axis] === String(val))
+    })
+    if (!hit) {
+      warn(`Tidak ada varian "${set.name ?? set.id}" yang cocok dengan ${JSON.stringify(chosen ?? {})}; varian pertama dipakai.`)
+      return variants[0]
+    }
+    return hit
   }
 
   function findPath(root, segs) {
@@ -447,6 +487,15 @@ function finalize(node, ctx, env, isRoot = false) {
   let type = out.type
   if (SKIP_TYPES.has(type)) { env.stats.skipped[type] = (env.stats.skipped[type] ?? 0) + 1; return null }
 
+  // Node `variants` (2.25) di kanvas: lembar komponen, dibangun sebagai frame biasa. `reusable`-nya berisi axis.
+  if (type === 'variants') { out.type = type = 'frame'; delete out.reusable }
+  // strokeDash (2.25) memakai dashPattern yang sudah didukung pembangun. Nama properti berubah, jadi kunci layer
+  // yang ber-strokeDash ikut berubah dan layer lama tanpa garis putus dibangun ulang tanpa menaikkan OUTPUT_REV.
+  if ('strokeDash' in out) {
+    const dash = Array.isArray(out.strokeDash) ? out.strokeDash.map(Number).filter((n) => Number.isFinite(n) && n >= 0) : []
+    if (dash.length && dash.some((n) => n > 0)) out.dashPattern = dash
+    delete out.strokeDash
+  }
   // Format lama (≤2.9): icon_font
   if (type === 'icon_font') {
     out.type = type = 'icon'

@@ -132,7 +132,7 @@ test('peringatan versi baru, tipe dan properti yang belum dikenal', async () => 
     children: [{ id: 'A', type: 'frame', glassEffect: 3, children: [{ id: 'B', type: 'hologram' }] }],
   }))
   const r = await normalize(file, ['A'])
-  assert.ok(r.warnings.some((w) => w.includes('2.30') && w.includes('2.22')))
+  assert.ok(r.warnings.some((w) => w.includes('2.30') && w.includes('2.25')))
   assert.ok(r.warnings.some((w) => w.includes('glassEffect')))
   assert.ok(r.warnings.some((w) => w.includes('hologram')))
   const ok = await normalize(fixture, ['ROOT1'])
@@ -152,4 +152,53 @@ test('format 2.22: note dengan color dilewati tanpa peringatan', async () => {
   const r = await normalize(file, ['A'])
   assert.ok(!r.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru')), r.warnings.join('\n'))
   assert.deepEqual(r.roots[0].children.map((c) => c.id), ['T'])
+})
+
+test('format 2.25: ref ke variants memilih varian yang cocok, strokeDash jadi dashPattern', async () => {
+  const file = path.join(path.dirname(fixture), 'variants.pen')
+  const r = await normalize(file, ['SCREEN', 'BTN'])
+  assert.ok(!r.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru') || w.includes('varian')), r.warnings.join('\n'))
+  const [screen, sheet] = r.roots
+  const [i1, i2, i3, i4, box] = screen.children
+  // Tanpa variant: tiap axis memakai nilai pertamanya (primary, md) -> varian Primary.
+  assert.equal(i1.children[0].content, 'Kirim')
+  assert.equal(i1.id, 'I1')
+  assert.equal(i1.name, 'Button')
+  assert.equal(i1.reusable, undefined)
+  // kind secondary, size md (default): varian "Secondary sm" tidak cocok, "Secondary" (tanpa axis size) cocok.
+  assert.equal(i2.children[0].content, 'Batal')
+  assert.equal(i3.children[0].content, 'Batal kecil')
+  assert.equal(i3.name, 'Batal kecil')
+  assert.equal(i3.variant, undefined)
+  // Override descendants berlaku pada varian yang dipilih.
+  assert.equal(i4.children[0].content, 'Tutup')
+  assert.deepEqual(box.dashPattern, [6, 3])
+  assert.equal(box.strokeDash, undefined)
+  // Lembar varian di kanvas dibangun sebagai frame biasa.
+  assert.equal(sheet.type, 'frame')
+  assert.equal(sheet.reusable, undefined)
+  assert.deepEqual(sheet.dashPattern, [4, 4])
+  assert.equal(sheet.children.length, 2)
+})
+
+test('format 2.25: variant yang tidak cocok jatuh ke varian pertama dengan peringatan', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'p2f-'))
+  const file = path.join(dir, 'v.pen')
+  await fs.writeFile(file, JSON.stringify({
+    version: '2.25',
+    children: [
+      { id: 'V', type: 'variants', reusable: { state: ['on', 'off'] }, children: [
+        { id: 'ON', type: 'rectangle', reusable: { state: 'on' }, fill: '#00FF00', width: 10, height: 10 },
+        { id: 'OFF', type: 'rectangle', reusable: { state: 'off' }, fill: '#FF0000', width: 10, height: 10 },
+      ] },
+      { id: 'A', type: 'frame', children: [
+        { id: 'R1', type: 'ref', ref: 'V', variant: { state: 'off' } },
+        { id: 'R2', type: 'ref', ref: 'V', variant: { state: 'rusak' } },
+      ] },
+    ],
+  }))
+  const r = await normalize(file, ['A'])
+  assert.equal(r.roots[0].children[0].fill, '#FF0000')
+  assert.equal(r.roots[0].children[1].fill, '#00FF00')
+  assert.ok(r.warnings.some((w) => w.includes('rusak')), r.warnings.join('\n'))
 })

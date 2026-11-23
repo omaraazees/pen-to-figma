@@ -1,0 +1,47 @@
+{
+  "version": "2.25",
+  "children": [
+    {
+      "id": "BTN",
+      "type": "variants",
+      "name": "Button",
+      "x": 0,
+      "y": 0,
+      "layout": "horizontal",
+      "gap": 16,
+      "padding": 16,
+      "stroke": "#9747FF",
+      "strokeWidth": 1,
+      "strokeDash": [4, 4],
+      "reusable": { "kind": ["primary", "secondary"], "size": ["md", "sm"] },
+      "children": [
+        { "id": "BP", "type": "frame", "name": "Primary", "reusable": { "kind": "primary" }, "fill": "#2563EB", "padding": 12, "cornerRadius": 8,
+          "children": [{ "id": "BPL", "type": "text", "content": "Kirim", "fill": "#FFFFFF" }] },
+        { "id": "GRP", "type": "frame", "name": "Kelompok", "layout": "vertical", "children": [
+          { "id": "BSM", "type": "frame", "name": "Secondary sm", "reusable": { "kind": "secondary", "size": "sm" }, "fill": "#E5E7EB", "padding": 6,
+            "children": [{ "id": "BSML", "type": "text", "content": "Batal kecil", "fill": "#111827" }] },
+          { "id": "BS", "type": "frame", "name": "Secondary", "reusable": { "kind": "secondary" }, "fill": "#E5E7EB", "padding": 12,
+            "children": [{ "id": "BSL", "type": "text", "content": "Batal", "fill": "#111827" }] }
+        ] }
+      ]
+    },
+    {
+      "id": "SCREEN",
+      "type": "frame",
+      "name": "Layar",
+      "x": 400,
+      "y": 0,
+      "width": 360,
+      "height": 200,
+      "layout": "vertical",
+      "gap": 8,
+      "children": [
+        { "id": "I1", "type": "ref", "ref": "BTN" },
+        { "id": "I2", "type": "ref", "ref": "BTN", "variant": { "kind": "secondary" } },
+        { "id": "I3", "type": "ref", "ref": "BTN", "variant": { "kind": "secondary", "size": "sm" }, "name": "Batal kecil" },
+        { "id": "I4", "type": "ref", "ref": "BTN", "variant": { "kind": "secondary" }, "descendants": { "BSL": { "content": "Tutup" } } },
+        { "id": "BOX", "type": "rectangle", "width": 100, "height": 40, "stroke": "#000000", "strokeWidth": 2, "strokeDash": [6, 3] }
+      ]
+    }
+  ]
+}

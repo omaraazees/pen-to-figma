@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 let seq = 0
 function mk(type) {
   const n = { id: '9:' + ++seq, type, name: type, children: [], parent: null, x: 0, y: 0, width: 100, height: 100, removed: false, _pd: {}, characters: '', fontSize: 12,
-    relativeTransform: [[1, 0, 0], [0, 1, 0]], fills: [], strokes: [], effects: [], layoutMode: 'NONE',
+    relativeTransform: [[1, 0, 0], [0, 1, 0]], fills: [], strokes: [], effects: [], dashPattern: [], layoutMode: 'NONE',
     appendChild(c) { if (c.parent) c.parent.children = c.parent.children.filter((x) => x !== c); c.parent = n; n.children.push(c) },
     insertChild(i, c) { if (c.parent) c.parent.children = c.parent.children.filter((x) => x !== c); c.parent = n; n.children.splice(i, 0, c) },
     remove() { n.removed = true; if (n.parent) n.parent.children = n.parent.children.filter((x) => x !== n) },
@@ -334,4 +334,17 @@ test('builder: node ber-comment tidak dihapus atau diganti node baru saat push',
   r = await ctx.PB.build(await payload(), { ...opt, mode: 'update' })
   assert.equal(r.removed.length, 1)
   for (const n of page.children.slice()) if (n._pd.penSource && page.children.includes(n) && (n.id === id || n.id === dup)) n.remove()
+})
+
+test('builder: format 2.25, instance varian dan strokeDash jadi layer biasa bergaris putus', async () => {
+  const n = await normalize(path.join(here, 'fixtures', 'variants.pen'), ['SCREEN'])
+  const r = await ctx.PB.build({ roots: n.roots, icons: {}, images: {} }, { sourceFile: 'variants.pen', mode: 'new' })
+  const root = page.children.find((c) => c.id === r.created[0].id)
+  const texts = root.findAll((x) => x.type === 'TEXT').map((t) => t.characters)
+  assert.deepEqual(texts, ['Kirim', 'Batal', 'Batal kecil', 'Tutup'])
+  const box = root.children[4]
+  assert.equal(box.type, 'RECTANGLE')
+  assert.deepEqual([...box.dashPattern], [6, 3])
+  assert.equal(root.findAll((x) => /pen|pencil/i.test(x.name)).length, 0)
+  root.remove()
 })

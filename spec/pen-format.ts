@@ -83,18 +83,24 @@ export interface CanHaveStroke {
   strokeLinecap?: "butt" | "round" | "square";
   strokeLinejoin?: "miter" | "bevel" | "round";
   strokeAlignment?: "inner" | "center" | "outer";
+  /** Alternating dash and gap lengths. Rectangles and frames fit them to each side. */
+  strokeDash?: number[];
 }
 export type Effect = /** Blurs the entire node. */ { enabled?: BooleanOrVariable; type: "blur"; radius?: NumberOrVariable } | /** Blurs the backdrop behind the node. */ { enabled?: BooleanOrVariable; type: "background_blur"; radius?: NumberOrVariable } | /** Inner or outer drop shadow. */ { type: "shadow"; enabled?: BooleanOrVariable; shadowType?: "inner" | "outer"; offset?: { x: NumberOrVariable; y: NumberOrVariable }; blur?: NumberOrVariable; color?: ColorOrVariable; blendMode?: BlendMode } | /** Post-processes the rendered node with a fragment shader. Same shader format as the shader fill. A `sampler2D` uniform set to `pencil:object` is bound to the rendered node. `@resolution` is the size of the node's visual bounds. */ { type: "shader"; enabled?: BooleanOrVariable; url: string; uniforms?: ShaderUniforms };
 export type Effects = Effect | Effect[];
 export interface CanHaveEffects { effect?: Effects; }
 export interface CanHaveGraphics extends CanHaveEffects, CanHaveStroke { fill?: Fills; }
+/** Maps variant axis names to values. */
+export interface Variant { [key: string]: string; }
+export interface Reusable {
+  /** When true, can be duplicated via `ref` objects. Default false. Inside a `variants` node, an object maps axis names to values and selects which refs to the `variants` node resolve to this component; axes left out match any value. */
+  reusable?: boolean | Variant;
+}
 export interface Entity extends Position {
   /** Unique string; MUST NOT contain '/'. Auto-generated if omitted. */
   id: string;
   name?: string;
   context?: string;
-  /** When true, can be duplicated via `ref` objects. Default false. */
-  reusable?: boolean;
   theme?: Theme;
   enabled?: BooleanOrVariable;
   opacity?: NumberOrVariable;
@@ -108,9 +114,9 @@ export interface Entity extends Position {
 }
 export interface Rectangleish extends Entity, Size, CanHaveGraphics { cornerRadius?: NumberOrVariable | [NumberOrVariable, NumberOrVariable, NumberOrVariable, NumberOrVariable]; }
 /** Position is the top-left corner. */
-export interface Rectangle extends Rectangleish { type: "rectangle"; }
+export interface Rectangle extends Rectangleish, Reusable { type: "rectangle"; }
 /** Defined by its bounding rectangle. */
-export interface Ellipse extends Entity, Size, CanHaveGraphics {
+export interface Ellipse extends Entity, Reusable, Size, CanHaveGraphics {
   type: "ellipse";
   /** Ring inner/outer radius ratio. 0=solid, 1=hollow. Default 0. */
   innerRadius?: NumberOrVariable;
@@ -120,8 +126,8 @@ export interface Ellipse extends Entity, Size, CanHaveGraphics {
   sweepAngle?: NumberOrVariable;
 }
 /** Defined by its bounding rectangle. */
-export interface Polygon extends Entity, Size, CanHaveGraphics { type: "polygon"; polygonCount?: NumberOrVariable; cornerRadius?: NumberOrVariable; }
-export interface Path extends Entity, Size, CanHaveGraphics {
+export interface Polygon extends Entity, Reusable, Size, CanHaveGraphics { type: "polygon"; polygonCount?: NumberOrVariable; cornerRadius?: NumberOrVariable; }
+export interface Path extends Entity, Reusable, Size, CanHaveGraphics {
   /** Default 'nonzero'. */
   fillRule?: "nonzero" | "evenodd";
   /** SVG path. */
@@ -145,7 +151,7 @@ export interface TextStyle {
   href?: string;
 }
 export type TextContent = StringOrVariable;
-export interface Text extends Entity, Size, CanHaveGraphics, TextStyle {
+export interface Text extends Entity, Reusable, Size, CanHaveGraphics, TextStyle {
   type: "text";
   content?: TextContent;
   /** Required before width/height take effect.
@@ -156,7 +162,7 @@ export interface Text extends Entity, Size, CanHaveGraphics, TextStyle {
 }
 export interface CanHaveChildren { children?: Child[]; }
 /** Container to create hierarchy and layout. default layout=horizontal, width=fit_content, height=fit_content, clip=false. */
-export interface Frame extends Rectangleish, CanHaveChildren, Layout {
+export interface Frame extends Rectangleish, Reusable, CanHaveChildren, Layout {
   type: "frame";
   /** Clip overflow. Default false. */
   clip?: BooleanOrVariable;
@@ -164,7 +170,16 @@ export interface Frame extends Rectangleish, CanHaveChildren, Layout {
   /** Marks frame as a slot for component instances. Array entries are IDs of recommended reusable child components (e.g. menu items inside a menu bar). */
   slot?: false | string[];
 }
-export interface Group extends Entity, CanHaveChildren, CanHaveEffects { type: "group"; }
+/** Frame grouping the variants of a component. Its top-level reusable descendants are the variants. A `ref` to it resolves to the first variant whose `reusable` axis values match the ref's `variant`, where each axis the ref leaves out takes its first value. */
+export interface Variants extends Rectangleish, CanHaveChildren, Layout {
+  type: "variants";
+  /** Variant axes. Keys are axis names, values list the axis values; the first value is the default. */
+  reusable?: { [key: string]: string[] };
+  /** Clip overflow. Default false. */
+  clip?: BooleanOrVariable;
+  placeholder?: boolean;
+}
+export interface Group extends Entity, Reusable, CanHaveChildren, CanHaveEffects { type: "group"; }
 export interface Note extends Entity, Size {
   type: "note";
   content?: TextContent;
@@ -172,7 +187,7 @@ export interface Note extends Entity, Size {
   color?: ColorOrVariable;
 }
 /** Icon from a library. The icon is scaled to fit the width and height. */
-export interface Icon extends Entity, Size, CanHaveEffects {
+export interface Icon extends Entity, Reusable, Size, CanHaveEffects {
   type: "icon";
   /** Valid: 'lucide', 'feather', 'Material Symbols Outlined', 'Material Symbols Rounded', 'Material Symbols Sharp', 'phosphor'. */
   library?: StringOrVariable;
@@ -182,7 +197,7 @@ export interface Icon extends Entity, Size, CanHaveEffects {
   fill?: Fills;
 }
 /** Generates nested children from JavaScript. */
-export interface Script extends Entity, Size {
+export interface Script extends Entity, Reusable, Size {
   type: "script";
   /** Clip overflow. Default false. */
   clip?: BooleanOrVariable;
@@ -194,7 +209,7 @@ export interface Script extends Entity, Size {
 /** Live web page shown on the canvas. */
 export interface Browser extends Entity, Size, CanHaveEffects, CanHaveStroke {
   type: "browser";
-  /** Page URL. Empty shows a URL prompt. */
+  /** Page URL. Empty shows a URL prompt. Relative URLs are resolved against the document. */
   url?: string;
   /** Device emulation preset id. Omit for responsive. */
   deviceId?: string;
@@ -205,16 +220,18 @@ export interface Browser extends Entity, Size, CanHaveEffects, CanHaveStroke {
   cornerRadius?: NumberOrVariable | [NumberOrVariable, NumberOrVariable, NumberOrVariable, NumberOrVariable];
 }
 /** Reuses another object. */
-export interface Ref extends Entity {
+export interface Ref extends Entity, Reusable {
   type: "ref";
   /** ID of the referenced object. */
   ref: string;
+  /** When `ref` is a `variants` node, selects the variant. Axes left out take their first value. */
+  variant?: Variant;
   /** Customize descendant properties. */
   descendants?: { [key: string /** ID path of the descendant. */]: {} /** Based on the presence of `type`:
 - `type` is not present = property overrides: the descendant node is updated with the listed properties.
 - `type` is present = replacement: the descendant node is fully replaced with a new node tree. */ };
   [key: string]: any;
 }
-export type Child = Frame | Group | Rectangle | Ellipse | Path | Polygon | Text | Note | Icon | Script | Browser | Ref;
+export type Child = Frame | Variants | Group | Rectangle | Ellipse | Path | Polygon | Text | Note | Icon | Script | Browser | Ref;
 export type IdPath = string;
-export interface Document { version: "2.22"; themes?: { [key: string /** RegEx: [^:]+ */]: string[] }; imports?: { [key: string]: string /** Value: relative URI of imported .pen file. Key: short alias. */ }; variables?: { [key: string /** RegEx: [^:]+ */]: { type: "boolean"; value: BooleanOrVariable | { value: BooleanOrVariable; theme?: Theme }[] } | { type: "color"; value: ColorOrVariable | { value: ColorOrVariable; theme?: Theme }[] } | { type: "number"; value: NumberOrVariable | { value: NumberOrVariable; theme?: Theme }[] } | { type: "string"; value: StringOrVariable | { value: StringOrVariable; theme?: Theme }[] } }; children: (Frame | Group | Rectangle | Ellipse | Polygon | Path | Text | Note | Icon | Script | Browser | Ref)[]; }
+export interface Document { version: "2.25"; themes?: { [key: string /** RegEx: [^:]+ */]: string[] }; imports?: { [key: string]: string /** Value: relative URI of imported .pen file. Key: short alias. */ }; variables?: { [key: string /** RegEx: [^:]+ */]: { type: "boolean"; value: BooleanOrVariable | { value: BooleanOrVariable; theme?: Theme }[] } | { type: "color"; value: ColorOrVariable | { value: ColorOrVariable; theme?: Theme }[] } | { type: "number"; value: NumberOrVariable | { value: NumberOrVariable; theme?: Theme }[] } | { type: "string"; value: StringOrVariable | { value: StringOrVariable; theme?: Theme }[] } }; children: (Frame | Variants | Group | Rectangle | Ellipse | Polygon | Path | Text | Note | Icon | Script | Browser | Ref)[]; }
