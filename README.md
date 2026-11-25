@@ -13,24 +13,24 @@ Aturan kerja untuk agen (kapan sync, kapan update satu node, kapan impor baru) a
 
 ## Pasang (sekali)
 
-1. Clone repo ini ke `~/Developer/Figma Plugin/pen-to-figma` (atau `git pull` kalau sudah ada):
+1. Clone repo ini ke `~/Umar Dev/Figma Plugin/pen-to-figma` (atau `git pull` kalau sudah ada):
    ```bash
-   git clone https://github.com/omaraazees/pen-to-figma.git ~/Developer/"Figma Plugin"/pen-to-figma
+   git clone https://github.com/omaraazees/pen-to-figma.git ~/"Umar Dev/Figma Plugin"/pen-to-figma
    ```
 2. Di Terminal:
    ```bash
-   ~/Developer/"Figma Plugin"/pen-to-figma/install.sh
+   ~/"Umar Dev/Figma Plugin"/pen-to-figma/install.sh
    ```
    Skrip ini menjalankan `npm install` dan mendaftarkan server MCP `pen-to-figma` ke Claude Code (scope user).
 3. Figma desktop → **Plugins → Development → Import plugin from manifest…** → pilih
-   `~/Developer/Figma Plugin/pen-to-figma/plugin/manifest.json`.
+   `~/Umar Dev/Figma Plugin/pen-to-figma/plugin/manifest.json`.
 
 ## Pakai
 
 1. Buka file Figma tujuan, jalankan **Plugins → Development → Pen to Figma**. Biarkan panelnya terbuka
    (titik hijau = tersambung ke Claude).
 2. Di Claude Code (sesi baru sesudah instal), minta misalnya:
-   - "Impor `iUclg` dari `~/Developer/Pen.dev/Resumedone/cv-domain-integration-feature.pen` ke Figma."
+   - "Impor `iUclg` dari `~/Umar Dev/Pen.dev/Resumedone/cv-domain-integration-feature.pen` ke Figma."
    - "Impor `kW8qN` saja."
    - "Impor ulang `iUclg` dan replace section yang sedang kupilih."
 
@@ -112,7 +112,7 @@ pernah menghapus comment, tapi kalau node lama dihapus lalu diganti node baru, p
 - Kunci file: plugin publik tidak mendapat `figma.fileKey`, jadi isi `figmaFile` (tautan atau kunci file Figma) sekali
   di `pen_import` atau `pen_sync`. Kuncinya diingat per nama file di `~/.cache/pen-to-figma/file-keys.json`.
 - Token: `FIGMA_TOKEN`, atau Keychain macOS service `figma-pat` (ganti lewat `PEN_TO_FIGMA_KEYCHAIN`). Simpan atau
-  perbarui dengan `~/Developer/bin/figma-token --set`.
+  perbarui dengan `~/Umar Dev/bin/figma-token --set`.
 - Kalau comment tidak bisa dicek (kunci belum ada, token kosong atau kedaluwarsa), impor tetap jalan dan
   `warnings` menyebut alasannya.
 

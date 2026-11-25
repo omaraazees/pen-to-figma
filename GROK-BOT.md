@@ -5,19 +5,19 @@ Cara tercepat (sekitar 6 detik untuk 829 layer), dites 2 Nov 2026.
 ## Syarat
 - Mac Umar online dan tersambung ke agent (agent menjalankan perintah di Mac, tiap perintah minta izin).
 - Figma desktop terbuka di file tujuan, plugin "Pen to Figma" (dev plugin) terbuka, titik hijau = tersambung.
-- File .pen ada di `~/Developer/Pen.dev/...` (cari node: `grep -rl "<NodeID>" ~/Developer/Pen.dev | grep '\.pen$'`).
+- File .pen ada di `~/Umar Dev/Pen.dev/...` (cari node: `grep -rl "<NodeID>" ~/Umar Dev/Pen.dev | grep '\.pen$'`).
 
 ## Langkah
 Semua dari folder `server/`:
 
 ```bash
-cd "$HOME/Developer/Figma Plugin/pen-to-figma/server"
+cd "$HOME/Umar Dev/Figma Plugin/pen-to-figma/server"
 
 # 1. Cek plugin tersambung, file & page yang terbuka
 node _call.mjs pen_figma_status '{}'
 
 # 2. Dry run dulu: apakah node sudah ada di Figma (update) atau impor baru
-node _call.mjs pen_import '{"file":"~/Developer/Pen.dev/<folder>/<file>.pen","nodeIds":["<NodeID>"],"mode":"update","pageId":"<pageId>","dryRun":true}'
+node _call.mjs pen_import '{"file":"~/Umar Dev/Pen.dev/<folder>/<file>.pen","nodeIds":["<NodeID>"],"mode":"update","pageId":"<pageId>","dryRun":true}'
 
 # 3a. Sudah ada -> ganti di tempat (id, posisi, section, link tetap)
 node _call.mjs pen_import '{"file":"...","nodeIds":["<NodeID>"],"mode":"update","pageId":"<pageId>"}'
