@@ -50,16 +50,25 @@ Tool yang tersedia untuk Claude:
 
 ## Yang ditangani
 
-- Format `.pen` 2.22 (spesifikasi resmi: https://docs.pencil.dev/for-developers/the-pen-format), plus bentuk lama
-  `icon_font` dan stroke objek.
+- Format `.pen` 2.26 (spesifikasi resmi: https://docs.pencil.dev/for-developers/the-pen-format), plus bentuk lama
+  `icon_font` dan stroke objek (dokumen tanpa halaman, 2.22 ke bawah, tetap terbaca).
+- **Halaman** (`page`, sejak 2.26): anak tiap halaman diperlakukan sebagai layar level atas, jadi `pen_sync`,
+  `pen_import`, dan daftar frame bekerja seperti dulu; daftar frame memuat nama halaman (`page`). Id halaman boleh
+  dipakai sebagai node id untuk mengimpor seluruh isinya. Semua masuk ke halaman Figma yang sedang terbuka; kalau
+  satu impor mengambil layar dari beberapa halaman, ada peringatan karena koordinatnya bisa bertumpuk.
 - **Library `imports`** (alias `H:` dan seterusnya): komponen dari `.lib.pen` dimuat dari disk.
 - Komponen dan instance (`ref`): override properti, override bersarang (`a/b`), ganti node (`type`), ganti anak
   (`children`/slot). Hasilnya layer biasa (bukan instance Figma).
+- Kumpulan varian (`variants`, sejak 2.26): di kanvas jadi frame biasa berisi semua varian. `ref` ke kumpulan itu
+  memakai varian pertama yang cocok dengan `variant` milik ref (sumbu yang tidak disebut memakai nilai pertamanya);
+  kalau tidak ada yang cocok, varian pertama dipakai dengan peringatan.
 - Variabel `$nama` dan tema (`theme` per node).
 - Auto layout (arah, gap, padding, justify/align, `fill_container`, `fit_content`, posisi absolut), frame tanpa
   layout, group, clip.
 - Fill solid, gradien linear/radial/angular, gambar (cover/contain/stretch), stroke (per sisi, inner/center/outer),
-  bayangan, blur, background blur, sudut per pojok, opacity, rotasi.
+  bayangan, blur, background blur, sudut per pojok, opacity, rotasi. Garis putus-putus (`strokeDash`, 2.26) jadi
+  `dashPattern` Figma; pen menyesuaikan pola per sisi pada rectangle dan frame, Figma tidak, jadi ujung pola di
+  pojok bisa sedikit berbeda.
 - Teks: font dicocokkan dengan font yang terpasang (misalnya bobot 600 → "SemiBold" atau "Semi Bold", mana pun
   yang ada), ukuran, line height, letter spacing, perataan, auto width / fixed width / fixed.
 - Ikon library pen.dev (Lucide, Feather, Phosphor, Material Symbols): SVG diambil dari unpkg dan disimpan di
@@ -244,7 +253,7 @@ tampil benar di layarmu, tapi orang lain melihat font hilang. Untuk mencegahnya:
 ## Kalau format .pen atau Figma berubah
 
 - Saat impor, importer memberi peringatan kalau versi dokumen lebih baru dari yang diuji (`TESTED_VERSION` di
-  `server/lib/normalize.mjs`, sekarang 2.22), atau kalau ada tipe node atau properti yang belum dikenal. Peringatan
+  `server/lib/normalize.mjs`, sekarang 2.26), atau kalau ada tipe node atau properti yang belum dikenal. Peringatan
   itu muncul di hasil `pen_import`.
 - `node spec/check-spec.mjs` membandingkan skema resmi di https://docs.pencil.dev/for-developers/the-pen-format
   dengan salinan `spec/pen-format.ts`. Kalau berubah, skrip mencetak baris yang baru dan yang hilang.

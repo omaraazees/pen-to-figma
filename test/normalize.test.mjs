@@ -132,7 +132,7 @@ test('peringatan versi baru, tipe dan properti yang belum dikenal', async () => 
     children: [{ id: 'A', type: 'frame', glassEffect: 3, children: [{ id: 'B', type: 'hologram' }] }],
   }))
   const r = await normalize(file, ['A'])
-  assert.ok(r.warnings.some((w) => w.includes('2.30') && w.includes('2.22')))
+  assert.ok(r.warnings.some((w) => w.includes('2.30') && w.includes('2.26')))
   assert.ok(r.warnings.some((w) => w.includes('glassEffect')))
   assert.ok(r.warnings.some((w) => w.includes('hologram')))
   const ok = await normalize(fixture, ['ROOT1'])
@@ -152,4 +152,85 @@ test('format 2.22: note dengan color dilewati tanpa peringatan', async () => {
   const r = await normalize(file, ['A'])
   assert.ok(!r.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru')), r.warnings.join('\n'))
   assert.deepEqual(r.roots[0].children.map((c) => c.id), ['T'])
+})
+
+// ── Format 2.26: halaman, variants, strokeDash ───────────────────────────────
+
+const v226 = {
+  version: '2.26',
+  children: [
+    { type: 'page', id: 'P1', name: 'Halaman 1', children: [
+      { id: 'S1', type: 'frame', x: 0, y: 0, width: 200, height: 100, children: [
+        { id: 'R1', type: 'ref', ref: 'BTN', variant: { size: 'large' } },
+        { id: 'R2', type: 'ref', ref: 'BTN' },
+        { id: 'R3', type: 'ref', ref: 'BTN', variant: { tone: 'danger', size: 'small' }, descendants: { L3: { content: 'Hapus' } } },
+        { id: 'D1', type: 'rectangle', width: 20, height: 20, stroke: '#000', strokeWidth: 1, strokeDash: [4, 2] },
+      ] },
+      { id: 'BTN', type: 'variants', name: 'Button', x: 0, y: 300, reusable: { size: ['small', 'large'], tone: ['primary', 'danger'] }, children: [
+        { id: 'VS', type: 'frame', name: 'small', reusable: { size: 'small', tone: 'primary' }, width: 40, height: 20, children: [{ id: 'L1', type: 'text', content: 'S' }] },
+        { id: 'VL', type: 'frame', name: 'large', reusable: { size: 'large' }, width: 80, height: 40, children: [{ id: 'L2', type: 'text', content: 'L' }] },
+        { id: 'G', type: 'group', children: [
+          { id: 'VD', type: 'frame', name: 'danger', reusable: { size: 'small', tone: 'danger' }, width: 40, height: 20, children: [{ id: 'L3', type: 'text', content: 'D' }] },
+        ] },
+      ] },
+    ] },
+    { type: 'page', id: 'P2', name: 'Halaman 2', children: [
+      { id: 'S2', type: 'frame', x: 0, y: 0, width: 50, height: 50, reusable: true },
+    ] },
+  ],
+}
+
+async function write226() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'p2f-'))
+  const file = path.join(dir, 'v226.pen')
+  await fs.writeFile(file, JSON.stringify(v226))
+  return file
+}
+
+test('format 2.26: halaman diratakan, id halaman memilih anaknya', async () => {
+  const file = await write226()
+  const list = await listFrames(file)
+  assert.deepEqual(list.items.map((i) => [i.id, i.page]), [['S1', 'Halaman 1'], ['BTN', 'Halaman 1'], ['S2', 'Halaman 2']])
+  const inner = await listFrames(file, 'P2')
+  assert.deepEqual(inner.items.map((i) => i.id), ['S2'])
+  const r = await normalize(file, ['P1'])
+  assert.deepEqual(r.roots.map((n) => n.id), ['S1', 'BTN'])
+  assert.ok(!r.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru') || w.includes('halaman')), r.warnings.join('\n'))
+  const both = await normalize(file, ['S1', 'S2'])
+  assert.ok(both.warnings.some((w) => w.includes('2 halaman')))
+  // reusable boolean tetap ada (kunci layer lama tidak berubah)
+  assert.equal(both.roots[1].reusable, true)
+})
+
+test('format 2.26: ref ke variants memilih varian, strokeDash jadi dashPattern', async () => {
+  const file = await write226()
+  const r = await normalize(file, ['S1', 'BTN'])
+  const s1 = r.roots[0]
+  const [r1, r2, r3, d1] = s1.children
+  assert.equal(r1.width, 80) // size large, tone default primary; VL tidak menyebut tone jadi cocok
+  assert.equal(r1.children[0].content, 'L')
+  assert.equal(r1.name, 'Button')
+  assert.equal(r2.width, 40) // default: small + primary
+  assert.equal(r2.children[0].content, 'S')
+  assert.equal(r3.children[0].content, 'Hapus') // varian di dalam group, override descendants berlaku
+  assert.equal(r1.variant, undefined)
+  assert.deepEqual(d1.dashPattern, [4, 2])
+  assert.equal(d1.strokeDash, undefined)
+  const set = r.roots[1]
+  assert.equal(set.type, 'frame')
+  assert.equal(set.reusable, undefined)
+  assert.equal(set.children[0].reusable, undefined)
+  assert.equal(set.children.length, 3)
+  assert.ok(!r.warnings.some((w) => w.includes('belum dikenal') || w.includes('Varian')), r.warnings.join('\n'))
+})
+
+test('format 2.26: varian yang tidak ada memakai varian pertama dengan peringatan', async () => {
+  const doc = structuredClone(v226)
+  doc.children[0].children[0].children = [{ id: 'RX', type: 'ref', ref: 'BTN', variant: { size: 'huge' } }]
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'p2f-'))
+  const file = path.join(dir, 'x.pen')
+  await fs.writeFile(file, JSON.stringify(doc))
+  const r = await normalize(file, ['S1'])
+  assert.equal(r.roots[0].children[0].children[0].content, 'S')
+  assert.ok(r.warnings.some((w) => w.includes('huge')))
 })
