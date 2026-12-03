@@ -17,7 +17,7 @@ It is driven by an AI agent (Claude Code, Cursor or any MCP client). The plugin 
 on your own computer (localhost:3056). Nothing is sent to an outside server, and the plugin does nothing on its own.
 
 How to use
-1. Install and start the Pen to Figma MCP server on your computer (setup steps: LINK KE PANDUAN INSTAL).
+1. Install and start the Pen to Figma MCP server on your computer (setup steps: https://github.com/omaraazees/pen-to-figma#readme).
 2. Open a Figma file and run this plugin. Keep the panel open. A green dot means it is connected.
 3. Ask your agent to import a screen, for example: "Import node iUclg from ~/designs/app.pen to Figma."
 
