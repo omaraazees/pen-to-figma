@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{margin:0;box-sizing:border-box}
+body{font-family:Inter,-apple-system,system-ui,sans-serif;background:#fff}
+.icon{width:128px;height:128px;border-radius:0;background:#111;display:flex;align-items:center;justify-content:center;gap:6px;color:#fff}
+.icon .a,.icon .b{width:34px;height:44px;border-radius:6px}
+.icon .a{border:3px solid #fff}
+.icon .b{background:#fff}
+.icon svg{flex:none}
+.cover{width:1920px;height:1080px;background:#111;color:#fff;display:flex;flex-direction:column;justify-content:center;padding:0 160px;gap:40px}
+.cover h1{font-size:140px;font-weight:700;letter-spacing:-0.03em;line-height:1}
+.cover p{font-size:44px;line-height:1.35;color:#b3b3b3;max-width:1300px}
+.flow{display:flex;align-items:center;gap:28px;font:500 34px/1 "SF Mono",ui-monospace,Menlo,monospace;color:#fff;margin-top:20px}
+.chip{border:2px solid #444;border-radius:14px;padding:22px 28px}
+.arrow{color:#757575}
+</style></head><body>
+<div class="icon" id="icon"><div class="a"></div><svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 10h13M11 5l5 5-5 5" stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="b"></div></div>
+<div class="cover" id="cover">
+  <h1>Pen to Figma</h1>
+  <p>Import .pen design files into Figma as editable layers with auto layout, driven by your AI agent over MCP.</p>
+  <div class="flow"><span class="chip">AI agent</span><span class="arrow">→</span><span class="chip">local MCP server</span><span class="arrow">→</span><span class="chip">Figma</span></div>
+</div>
+</body></html>

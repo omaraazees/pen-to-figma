@@ -48,6 +48,25 @@ Tool yang tersedia untuk Claude:
 | `pen_figma_focus` | Zoom ke node hasil impor. |
 | `pen_render` | Impor lewat render browser (mode render, lihat di bawah). |
 
+## Pakai di Figma browser (figma.com)
+
+Plugin development hanya bisa dijalankan di Figma desktop. Supaya bisa dibuka di figma.com, plugin harus dipublish.
+Server MCP tetap jalan di Mac sendiri: Claude Code dan file `.pen` tetap lokal, yang pindah ke browser hanya Figma-nya.
+
+1. Figma desktop → **Plugins → Development → Pen to Figma → Publish**.
+   - Private ke organisasi (plan Organization/Enterprise): tanpa review.
+   - Community: lewat review Figma. Alasan akses localhost ada di `networkAccess.reasoning`.
+2. Figma memberi id plugin baru. Ganti `"id": "pen-to-figma-local"` di `plugin/manifest.json` dengan id itu, lalu
+   commit.
+3. Buka file di figma.com → **Plugins** → cari "Pen to Figma" → jalankan.
+4. Kalau browser (Chrome dan lainnya) minta izin akses jaringan lokal, izinkan. Tanpa izin ini titik status tetap
+   merah.
+5. Font lokal (misalnya Gilroy) baru terbaca di browser kalau Figma font installer terpasang.
+
+Alamat `ws://localhost:3056` ada di `allowedDomains`, bukan `devAllowedDomains`, karena daftar dev tidak berlaku
+untuk plugin yang sudah dipublish. Kalau port server diganti (`PEN_TO_FIGMA_PORT`), port di manifest dan
+`plugin/ui.html` ikut diganti, lalu publish ulang.
+
 ## Yang ditangani
 
 - Format `.pen` 2.22 (spesifikasi resmi: https://docs.pencil.dev/for-developers/the-pen-format), plus bentuk lama

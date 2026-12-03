@@ -4,11 +4,15 @@
   "api": "1.0.0",
   "main": "code.js",
   "ui": "ui.html",
-  "editorType": ["figma"],
+  "editorType": [
+    "figma"
+  ],
   "documentAccess": "dynamic-page",
   "networkAccess": {
-    "allowedDomains": ["none"],
-    "devAllowedDomains": ["http://localhost:3056", "ws://localhost:3056"],
-    "reasoning": "Tersambung ke server MCP Pen to Figma lokal (Claude Code) di komputer sendiri."
+    "allowedDomains": [
+      "ws://localhost:3056",
+      "http://localhost:3056"
+    ],
+    "reasoning": "Plugin hanya tersambung ke server Pen to Figma yang dijalankan pengguna sendiri di komputernya (localhost:3056). Tidak ada data yang dikirim ke server luar."
   }
 }
