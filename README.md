@@ -69,16 +69,23 @@ untuk plugin yang sudah dipublish. Kalau port server diganti (`PEN_TO_FIGMA_PORT
 
 ## Yang ditangani
 
-- Format `.pen` 2.22 (spesifikasi resmi: https://docs.pencil.dev/for-developers/the-pen-format), plus bentuk lama
-  `icon_font` dan stroke objek.
+- Format `.pen` 2.26 (spesifikasi resmi: https://docs.pencil.dev/for-developers/the-pen-format), plus bentuk lama
+  `icon_font` dan stroke objek, dan dokumen lama tanpa page.
+- **Page** (2.26): anak dokumen berupa `page`. Node level atas = anak semua page, jadi `pen_list`, `pen_sync`, dan
+  susunan kanvas tetap memakai layar di dalam page. Hasil `pen_list` memuat `pages` dan nama page tiap node; id page
+  boleh dipakai sebagai `parentId` atau sebagai node impor (berarti semua node level atas di page itu). Semua page
+  diimpor ke page Figma yang sedang terbuka.
 - **Library `imports`** (alias `H:` dan seterusnya): komponen dari `.lib.pen` dimuat dari disk.
 - Komponen dan instance (`ref`): override properti, override bersarang (`a/b`), ganti node (`type`), ganti anak
   (`children`/slot). Hasilnya layer biasa (bukan instance Figma).
+- **Varian** (2.26): `ref` ke node `variants` memakai varian pertama yang cocok dengan `variant` (sumbu yang tidak
+  disebut memakai nilai pertamanya). Override `descendants` dengan `variant` atau `ref` mengganti varian atau
+  komponen instance bersarang. Node `variants` di kanvas dibangun sebagai frame biasa berisi semua varian.
 - Variabel `$nama` dan tema (`theme` per node).
 - Auto layout (arah, gap, padding, justify/align, `fill_container`, `fit_content`, posisi absolut), frame tanpa
   layout, group, clip.
 - Fill solid, gradien linear/radial/angular, gambar (cover/contain/stretch), stroke (per sisi, inner/center/outer),
-  bayangan, blur, background blur, sudut per pojok, opacity, rotasi.
+  bayangan, blur, background blur, sudut per pojok, opacity, rotasi, garis putus-putus (`strokeDash`).
 - Teks: font dicocokkan dengan font yang terpasang (misalnya bobot 600 → "SemiBold" atau "Semi Bold", mana pun
   yang ada), ukuran, line height, letter spacing, perataan, auto width / fixed width / fixed.
 - Ikon library pen.dev (Lucide, Feather, Phosphor, Material Symbols): SVG diambil dari unpkg dan disimpan di
@@ -263,7 +270,7 @@ tampil benar di layarmu, tapi orang lain melihat font hilang. Untuk mencegahnya:
 ## Kalau format .pen atau Figma berubah
 
 - Saat impor, importer memberi peringatan kalau versi dokumen lebih baru dari yang diuji (`TESTED_VERSION` di
-  `server/lib/normalize.mjs`, sekarang 2.22), atau kalau ada tipe node atau properti yang belum dikenal. Peringatan
+  `server/lib/normalize.mjs`, sekarang 2.26), atau kalau ada tipe node atau properti yang belum dikenal. Peringatan
   itu muncul di hasil `pen_import`.
 - `node spec/check-spec.mjs` membandingkan skema resmi di https://docs.pencil.dev/for-developers/the-pen-format
   dengan salinan `spec/pen-format.ts`. Kalau berubah, skrip mencetak baris yang baru dan yang hilang.

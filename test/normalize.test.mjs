@@ -4,7 +4,7 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { normalize, parseJsonc, listFrames } from '../server/lib/normalize.mjs'
+import { normalize, parseJsonc, listFrames, topLevelOf } from '../server/lib/normalize.mjs'
 import { iconUrls } from '../server/lib/assets.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -132,7 +132,7 @@ test('peringatan versi baru, tipe dan properti yang belum dikenal', async () => 
     children: [{ id: 'A', type: 'frame', glassEffect: 3, children: [{ id: 'B', type: 'hologram' }] }],
   }))
   const r = await normalize(file, ['A'])
-  assert.ok(r.warnings.some((w) => w.includes('2.30') && w.includes('2.22')))
+  assert.ok(r.warnings.some((w) => w.includes('2.30') && w.includes('2.26')))
   assert.ok(r.warnings.some((w) => w.includes('glassEffect')))
   assert.ok(r.warnings.some((w) => w.includes('hologram')))
   const ok = await normalize(fixture, ['ROOT1'])
@@ -152,4 +152,50 @@ test('format 2.22: note dengan color dilewati tanpa peringatan', async () => {
   const r = await normalize(file, ['A'])
   assert.ok(!r.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru')), r.warnings.join('\n'))
   assert.deepEqual(r.roots[0].children.map((c) => c.id), ['T'])
+})
+
+const v226 = path.join(here, 'fixtures', 'v226.pen')
+
+test('format 2.26: page, variants, variant, strokeDash tanpa peringatan', async () => {
+  const r = await normalize(v226, ['SCR'])
+  assert.ok(!r.warnings.some((w) => w.includes('belum dikenal') || w.includes('lebih baru')), r.warnings.join('\n'))
+  const s = r.roots[0]
+  assert.equal(s.fill, '#111111', 'tema gelap di layar dalam page')
+  const b = (id) => find(s, id)
+  assert.equal(b('b1').name, 'size=md', 'tanpa variant: nilai pertama tiap sumbu')
+  assert.equal(b('b1').fill, '#2244FF')
+  assert.equal(b('b2').fill, '#0011AA', 'state hover, size default md')
+  assert.equal(b('b3').name, 'size=sm', 'varian tanpa sumbu state cocok dengan state apa pun')
+  assert.equal(b('b4').name, 'size=md', 'varian tak ada: varian pertama')
+  assert.ok(r.warnings.some((w) => w.includes('b4')))
+  for (const id of ['b1', 'b2', 'b3']) {
+    assert.equal(b(id).type, 'frame')
+    assert.equal(b(id).reusable, undefined)
+    assert.equal(b(id).variant, undefined)
+    assert.equal(b(id).__src, undefined)
+  }
+  const cta = find(b('c1'), 'cta')
+  assert.equal(cta.name, 'size=sm', 'override variant pada instance bersarang')
+  assert.equal(find(cta, 'lbl').content, 'Beli', 'override di bawah instance yang diganti variannya tetap kena')
+  assert.deepEqual(b('box').strokeDash, [4, 2])
+})
+
+test('format 2.26: node variants di kanvas jadi frame, id page = isi page', async () => {
+  const r = await normalize(v226, ['PG1'])
+  assert.deepEqual(r.roots.map((n) => n.id), ['BTNS', 'CARD'])
+  assert.equal(r.roots[0].type, 'frame')
+  assert.equal(r.roots[0].reusable, undefined)
+  assert.equal(r.roots[0].children.length, 3)
+  assert.ok(!r.warnings.some((w) => w.includes('belum dikenal')), r.warnings.join('\n'))
+})
+
+test('format 2.26: daftar node level atas melewati page', async () => {
+  const l = await listFrames(v226)
+  assert.deepEqual(l.items.map((i) => i.id), ['BTNS', 'CARD', 'SCR'])
+  assert.equal(l.items[2].page, 'Layar')
+  assert.deepEqual(l.pages.map((p) => p.id), ['PG1', 'PG2'])
+  const inPage = await listFrames(v226, 'PG2')
+  assert.deepEqual(inPage.items.map((i) => i.id), ['SCR'])
+  assert.equal(await topLevelOf(v226, 'lbl'), 'BTNS')
+  assert.equal(await topLevelOf(v226, 'b3'), 'SCR')
 })

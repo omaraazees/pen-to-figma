@@ -1,7 +1,9 @@
-// Membaca dokumen .pen (format 2.22, https://docs.pencil.dev/for-developers/the-pen-format) lalu
+// Membaca dokumen .pen (format 2.26, https://docs.pencil.dev/for-developers/the-pen-format) lalu
 // menghasilkan pohon "datar" yang siap dibangun plugin Figma:
+//   - sejak 2.26 anak dokumen adalah `page`; node level atas = anak semua page (format lama tanpa page tetap jalan)
 //   - library `imports` (alias seperti `H:`) dimuat dan id-nya diberi awalan alias
 //   - instance `ref` dikembangkan jadi pohon biasa, termasuk override `descendants`
+//   - `ref` ke node `variants` memilih varian lewat `variant` (2.26); node `variants` sendiri dibangun sebagai frame
 //     (ubah properti, ganti node bila ada `type`, ganti anak bila ada `children`)
 //   - variabel `$nama` dan tema diselesaikan sesuai konteks tema tiap node
 //   - node `enabled: false` dibuang
@@ -15,10 +17,10 @@ const MAX_REF_DEPTH = 40
 
 // Versi format yang sudah diuji (lihat spec/pen-format.ts). Kalau dokumen lebih baru, importer memberi peringatan
 // supaya importer diperbarui (jalankan spec/check-spec.mjs).
-export const TESTED_VERSION = '2.22'
-const KNOWN_TYPES = new Set(['frame', 'group', 'rectangle', 'ellipse', 'polygon', 'path', 'text', 'icon', 'ref',
+export const TESTED_VERSION = '2.26'
+const KNOWN_TYPES = new Set(['frame', 'variants', 'page', 'group', 'rectangle', 'ellipse', 'polygon', 'path', 'text', 'icon', 'ref',
   'note', 'prompt', 'context', 'script', 'browser', 'line', 'icon_font'])
-// Properti yang dikenal (skema 2.22 plus bentuk lama). Properti di luar daftar ini dilaporkan sebagai peringatan.
+// Properti yang dikenal (skema 2.26 plus bentuk lama). Properti di luar daftar ini dilaporkan sebagai peringatan.
 const KNOWN_PROPS = new Set([
   'id', 'type', 'name', 'context', 'reusable', 'theme', 'enabled', 'opacity', 'flipX', 'flipY', 'layoutPosition',
   'metadata', 'rotation', 'x', 'y', 'width', 'height', 'fill', 'stroke', 'strokeWidth', 'strokeLinecap',
@@ -28,6 +30,8 @@ const KNOWN_PROPS = new Set([
   'textGrowth', 'children', 'layout', 'gap', 'layoutIncludeStroke', 'padding', 'justifyContent', 'alignItems',
   'clip', 'placeholder', 'slot', 'library', 'icon', 'weight', 'scriptUri', 'inputs', 'url', 'deviceId', 'zoom',
   'scrollX', 'scrollY', 'ref', 'descendants', 'model', 'color',
+  // 2.26
+  'strokeDash', 'variant',
   // bentuk lama / tambahan yang tetap ditangani
   'effects', 'iconFontName', 'iconFontFamily', 'size', 'd', 'windingRule', 'textTransform', 'textDecoration',
   'alignSelf', 'wrap', 'dashPattern', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'locked', 'visible',
@@ -40,6 +44,16 @@ function versionNewer(v, base) {
     if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0)
   }
   return false
+}
+
+// Sejak 2.26 anak dokumen adalah page; node level atas desain adalah anak page. Dokumen lama (anak langsung
+// berupa frame dll.) tetap didukung, juga campuran keduanya.
+export function topNodes(doc) {
+  const out = []
+  for (const n of doc?.children ?? []) {
+    if (n && n.type === 'page') { for (const c of n.children ?? []) out.push(c) } else out.push(n)
+  }
+  return out
 }
 
 // ── JSON dengan komentar ─────────────────────────────────────────────────────
@@ -276,25 +290,39 @@ function makeExpander(project, index) {
       warn(`Rantai komponen terlalu dalam di "${inst.ref}", dihentikan.`)
       return placeholder(inst)
     }
-    const comp = lookup(inst.ref)
+    let comp = lookup(inst.ref)
     if (!comp) {
       missingRefs++
       return placeholder(inst)
     }
+    // Ref ke node `variants` (2.26) diselesaikan ke satu varian.
+    if (comp.type === 'variants') comp = pickVariant(comp, inst)
     // Komponen sendiri bisa berupa ref (komponen turunan)
     let base = expand(clone(comp), depth + 1)
     delete base.reusable
     delete base.descendants
     base.__inst = true
 
-    // Override descendants milik instance ini
-    for (const [pathKey, ov] of Object.entries(inst.descendants ?? {})) {
+    // Override descendants milik instance ini. Override yang mengganti varian atau komponen instance bersarang
+    // (`variant`/`ref`) dijalankan lebih dulu, karena instance itu dikembangkan ulang dan override lain di bawahnya
+    // harus mengenai hasil barunya.
+    const swaps = (ov) => ov && typeof ov === 'object' && !('type' in ov) && ('variant' in ov || 'ref' in ov)
+    const entries = Object.entries(inst.descendants ?? {})
+    entries.sort((a, b) => (swaps(b[1]) - swaps(a[1])) || (a[0].split('/').length - b[0].split('/').length))
+    for (const [pathKey, ov] of entries) {
       const hit = findPath(base, pathKey.split('/'))
       if (!hit) { missingPaths++; continue }
       if (ov && typeof ov === 'object' && 'type' in ov) {
         const repl = expand(clone(ov), depth + 1)
         if (hit.parent) hit.parent.children[hit.index] = repl
         else base = repl
+        continue
+      }
+      if (swaps(ov) && hit.node.__src && hit.parent) {
+        const src = hit.node.__src
+        const again = { ...src, ...clone(ov), type: 'ref', id: src.id }
+        if (ov.variant && typeof ov.variant === 'object') again.variant = { ...(src.variant ?? {}), ...ov.variant }
+        hit.parent.children[hit.index] = expandRef(again, depth + 1)
         continue
       }
       for (const [k, v] of Object.entries(ov ?? {})) {
@@ -310,12 +338,40 @@ function makeExpander(project, index) {
     delete base.y
     delete base.layoutPosition
     for (const [k, v] of Object.entries(inst)) {
-      if (k === 'type' || k === 'ref' || k === 'descendants' || k === 'reusable') continue
+      if (k === 'type' || k === 'ref' || k === 'descendants' || k === 'reusable' || k === 'variant') continue
       base[k] = clone(v)
     }
     if (!inst.name && comp.name) base.name = comp.name
     base.__inst = true
+    // Ref asal disimpan supaya override `variant`/`ref` dari instance luar bisa mengembangkannya ulang.
+    base.__src = inst
     return base
+  }
+
+  // Varian = keturunan reusable teratas node `variants`. Sumbu yang tidak disebut ref memakai nilai pertamanya;
+  // sumbu yang tidak disebut varian cocok dengan nilai apa pun. Varian pertama yang cocok dipakai.
+  function pickVariant(set, inst) {
+    const axes = set.reusable && typeof set.reusable === 'object' ? set.reusable : {}
+    const want = {}
+    for (const [axis, values] of Object.entries(axes)) if (Array.isArray(values) && values.length) want[axis] = values[0]
+    Object.assign(want, inst.variant && typeof inst.variant === 'object' ? inst.variant : {})
+    const list = []
+    const walk = (nodes) => {
+      for (const n of nodes ?? []) {
+        if (!n || typeof n !== 'object') continue
+        if (n.reusable) list.push(n)
+        else walk(n.children)
+      }
+    }
+    walk(set.children)
+    const hit = list.find((v) => typeof v.reusable !== 'object' || Object.entries(v.reusable).every(([k, val]) => want[k] === val))
+    if (hit) return hit
+    if (list.length) {
+      warn(`Varian ${JSON.stringify(inst.variant ?? {})} tidak ada di "${set.name ?? set.id}" (instance ${inst.id}); varian pertama dipakai.`)
+      return list[0]
+    }
+    warn(`Node variants "${set.name ?? set.id}" tidak punya varian (instance ${inst.id}); seluruh node dipakai.`)
+    return set
   }
 
   function findPath(root, segs) {
@@ -438,7 +494,7 @@ function finalize(node, ctx, env, isRoot = false) {
   const out = {}
   for (const [k, v] of Object.entries(node)) {
     if (!KNOWN_PROPS.has(k) && !k.startsWith('__')) env.stats.unknownProps[k] = (env.stats.unknownProps[k] ?? 0) + 1
-    if (k === 'children' || k === 'descendants' || k === '__inst' || k === 'theme' || k === 'context' || k === 'metadata') continue
+    if (k === 'children' || k === 'descendants' || k === '__inst' || k === '__src' || k === 'theme' || k === 'context' || k === 'metadata') continue
     out[k] = env.resolver.resolveValue(v, tctx)
   }
   if (out.enabled === false) { env.stats.disabled++; return null }
@@ -446,6 +502,13 @@ function finalize(node, ctx, env, isRoot = false) {
 
   let type = out.type
   if (SKIP_TYPES.has(type)) { env.stats.skipped[type] = (env.stats.skipped[type] ?? 0) + 1; return null }
+
+  // 2.26: node `variants` di kanvas adalah frame biasa (default frame sama: horizontal, fit_content). Sumbu
+  // variannya (`reusable` berupa objek) tidak punya arti di layer Figma.
+  if (type === 'variants') {
+    out.type = type = 'frame'
+    delete out.reusable
+  }
 
   // Format lama (≤2.9): icon_font
   if (type === 'icon_font') {
@@ -521,7 +584,14 @@ export async function normalize(file, nodeIds) {
     warnings.push(`Format .pen versi ${docVersion} lebih baru dari yang sudah diuji importer (${TESTED_VERSION}). Hasil mungkin kurang lengkap; perbarui importer (spec/check-spec.mjs).`)
   }
   const roots = []
+  // Id page (2.26) berarti semua node level atas di page itu.
+  const ids = []
   for (const id of nodeIds) {
+    const node = index.byId.get(id)
+    if (node && node.type === 'page') for (const c of node.children ?? []) { if (typeof c?.id === 'string') ids.push(c.id) }
+    else ids.push(id)
+  }
+  for (const id of ids) {
     const node = index.byId.get(id)
     if (!node) { warnings.push(`Node "${id}" tidak ditemukan di ${path.basename(file)}.`); continue }
     const ctx = { ...project.themeAxes, ...env.resolver.resolveValue(index.parentTheme.get(id) ?? {}, project.themeAxes) }
@@ -552,13 +622,15 @@ export async function normalize(file, nodeIds) {
 // Id node level atas yang memuat node ini (null kalau tidak ada; id itu sendiri kalau sudah level atas).
 export async function topLevelOf(file, id) {
   const doc = await readPen(path.resolve(file))
-  for (const top of doc.children ?? []) if (top.id === id || findById(top.children ?? [], id)) return top.id
+  for (const top of topNodes(doc)) if (top.id === id || findById(top.children ?? [], id)) return top.id
   return null
 }
 
 export async function listFrames(file, parentId) {
   const doc = await readPen(path.resolve(file))
-  let list = doc.children ?? []
+  let list = topNodes(doc)
+  const pageOf = new Map()
+  for (const p of doc.children ?? []) if (p?.type === 'page') for (const c of p.children ?? []) pageOf.set(c, p)
   if (parentId) {
     const found = findById(doc.children ?? [], parentId)
     if (!found) throw new Error(`Node "${parentId}" tidak ditemukan.`)
@@ -577,7 +649,9 @@ export async function listFrames(file, parentId) {
       height: n.height ?? null,
       children: Array.isArray(n.children) ? n.children.length : 0,
       reusable: !!n.reusable,
+      ...(pageOf.has(n) ? { page: pageOf.get(n).name ?? pageOf.get(n).id } : {}),
     })),
+    ...(pageOf.size ? { pages: (doc.children ?? []).filter((p) => p?.type === 'page').map((p) => ({ id: p.id, name: p.name ?? null, children: (p.children ?? []).length })) } : {}),
   }
 }
 

@@ -275,7 +275,8 @@ var PenBuilder = (function () {
     node.strokeAlign = a === 'inner' || a === 'inside' ? 'INSIDE' : a === 'outer' || a === 'outside' ? 'OUTSIDE' : 'CENTER'
     if (pn.strokeLinecap && 'strokeCap' in node) node.strokeCap = { butt: 'NONE', round: 'ROUND', square: 'SQUARE' }[pn.strokeLinecap] || 'NONE'
     if (pn.strokeLinejoin && 'strokeJoin' in node) node.strokeJoin = { miter: 'MITER', bevel: 'BEVEL', round: 'ROUND' }[pn.strokeLinejoin] || 'MITER'
-    var dash = pn.dashPattern || (pn.stroke && pn.stroke.dashPattern)
+    // strokeDash: nama resmi sejak format 2.26 (panjang garis dan jeda bergantian). dashPattern bentuk lama.
+    var dash = pn.strokeDash || pn.dashPattern || (pn.stroke && pn.stroke.dashPattern)
     if (Array.isArray(dash) && 'dashPattern' in node) node.dashPattern = dash
   }
 
@@ -415,6 +416,8 @@ var PenBuilder = (function () {
   // dengan sendirinya. Menaikkan revisi akan membangun ulang semua layer di semua hasil impor tanpa beda hasil.
   // Tidak dinaikkan untuk butir 23 (teks fixed-width dilebarkan, build 0043788e saja): layer yang salah hanya dari
   // impor 4 Nov sore, dan menaikkan revisi membangun ulang semua layer di semua hasil impor.
+  // Tidak dinaikkan untuk strokeDash (format 2.26): hanya node yang membawa strokeDash yang berubah, dan properti itu
+  // sudah masuk kunci layer, jadi layer lain tidak perlu dibangun ulang.
   var OUTPUT_REV = 2
   function subtreeKey(pn) {
     if (pn.__k) return pn.__k

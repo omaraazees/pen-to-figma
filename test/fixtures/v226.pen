@@ -1,0 +1,44 @@
+{
+  "version": "2.26",
+  "themes": { "mode": ["light", "dark"] },
+  "variables": { "c/bg": { "type": "color", "value": [{ "value": "#FFFFFF" }, { "value": "#111111", "theme": { "mode": "dark" } }] } },
+  "children": [
+    {
+      "type": "page", "id": "PG1", "name": "Komponen",
+      "children": [
+        {
+          "id": "BTNS", "type": "variants", "name": "Button", "x": 0, "y": 0,
+          "reusable": { "size": ["md", "sm"], "state": ["default", "hover"] },
+          "children": [
+            { "id": "B_md", "type": "frame", "name": "size=md", "reusable": { "size": "md", "state": "default" }, "width": 120, "height": 40, "fill": "#2244FF",
+              "children": [{ "id": "lbl", "type": "text", "content": "Tombol", "fill": "#FFFFFF" }] },
+            { "id": "B_md_h", "type": "frame", "name": "size=md, state=hover", "reusable": { "size": "md", "state": "hover" }, "width": 120, "height": 40, "fill": "#0011AA",
+              "children": [{ "id": "lbl", "type": "text", "content": "Tombol", "fill": "#FFFFFF" }] },
+            { "id": "B_sm", "type": "frame", "name": "size=sm", "reusable": { "size": "sm" }, "width": 80, "height": 28, "fill": "#2244FF",
+              "children": [{ "id": "lbl", "type": "text", "content": "Kecil", "fill": "#FFFFFF" }] }
+          ]
+        },
+        {
+          "id": "CARD", "type": "frame", "name": "Card", "reusable": true, "layout": "vertical", "gap": 8, "x": 0, "y": 200,
+          "children": [{ "id": "cta", "type": "ref", "ref": "BTNS" }]
+        }
+      ]
+    },
+    {
+      "type": "page", "id": "PG2", "name": "Layar",
+      "children": [
+        {
+          "id": "SCR", "type": "frame", "name": "Beranda", "x": 500, "y": 0, "width": 360, "height": 640, "layout": "vertical", "theme": { "mode": "dark" }, "fill": "$c/bg",
+          "children": [
+            { "id": "b1", "type": "ref", "ref": "BTNS" },
+            { "id": "b2", "type": "ref", "ref": "BTNS", "variant": { "state": "hover" } },
+            { "id": "b3", "type": "ref", "ref": "BTNS", "variant": { "size": "sm", "state": "hover" } },
+            { "id": "b4", "type": "ref", "ref": "BTNS", "variant": { "size": "xl" } },
+            { "id": "c1", "type": "ref", "ref": "CARD", "descendants": { "cta": { "variant": { "size": "sm" } }, "cta/lbl": { "content": "Beli" } } },
+            { "id": "box", "type": "rectangle", "width": 100, "height": 50, "stroke": "#000000", "strokeWidth": 1, "strokeDash": [4, 2] }
+          ]
+        }
+      ]
+    }
+  ]
+}

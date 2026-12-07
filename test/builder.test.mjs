@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 let seq = 0
 function mk(type) {
   const n = { id: '9:' + ++seq, type, name: type, children: [], parent: null, x: 0, y: 0, width: 100, height: 100, removed: false, _pd: {}, characters: '', fontSize: 12,
-    relativeTransform: [[1, 0, 0], [0, 1, 0]], fills: [], strokes: [], effects: [], layoutMode: 'NONE',
+    relativeTransform: [[1, 0, 0], [0, 1, 0]], fills: [], strokes: [], effects: [], dashPattern: [], layoutMode: 'NONE',
     appendChild(c) { if (c.parent) c.parent.children = c.parent.children.filter((x) => x !== c); c.parent = n; n.children.push(c) },
     insertChild(i, c) { if (c.parent) c.parent.children = c.parent.children.filter((x) => x !== c); c.parent = n; n.children.splice(i, 0, c) },
     remove() { n.removed = true; if (n.parent) n.parent.children = n.parent.children.filter((x) => x !== n) },
@@ -169,6 +169,17 @@ test('builder: stroke path ber-viewBox dipasang ke garis, bukan ke frame pembung
   assert.equal(wrap.strokes.length, 0, 'frame pembungkus tanpa stroke')
   assert.equal(wrap.children[0].strokes.length, 1, 'stroke ada di vektor')
   assert.equal(wrap.children[0].strokeWeight, 2)
+  root.remove()
+})
+
+test('builder: strokeDash (format 2.26) jadi dashPattern', async () => {
+  const n = await normalize(path.join(here, 'fixtures', 'v226.pen'), ['SCR'])
+  const r = await ctx.PB.build({ roots: n.roots, icons: {}, images: {} }, { sourceFile: 'v226.pen', mode: 'new' })
+  const root = page.children.find((c) => c.id === r.created[0].id)
+  const box = root.findAll((x) => x.type === 'RECTANGLE')[0]
+  assert.ok(box, 'persegi ber-strokeDash dibangun')
+  assert.deepEqual([...box.dashPattern], [4, 2])
+  assert.equal(box.strokeWeight, 1)
   root.remove()
 })
 

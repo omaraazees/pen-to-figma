@@ -119,7 +119,7 @@ server.registerTool(
   {
     title: 'Daftar node di file .pen',
     description:
-      'Membaca file .pen dan menampilkan node level atas (atau anak dari parentId): id, nama, tipe, posisi, ukuran. Pakai untuk menemukan id root/frame yang akan diimpor. Tidak butuh plugin.',
+      'Membaca file .pen dan menampilkan node level atas (atau anak dari parentId): id, nama, tipe, posisi, ukuran. Pakai untuk menemukan id root/frame yang akan diimpor. Sejak format 2.26 node level atas diambil dari dalam page (hasil memuat `pages`); id page boleh dipakai sebagai parentId. Tidak butuh plugin.',
     inputSchema: {
       file: z.string().describe('Path file .pen, boleh diawali ~/'),
       parentId: z.string().optional().describe('Kalau diisi, tampilkan anak dari node ini'),
